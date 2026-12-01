@@ -84,7 +84,7 @@
 | 自动登录 `erhai`，管理员 | 开 | 同上 |
 | 账户的 SecureToken | 不启用 | 平板没有 Apple 的安全芯片，启用后改不了密码 |
 | 锁屏延时 | 多了一项系统配置 | 没有安全芯片时系统会一熄屏就锁屏；有了这一项，锁屏按原生的延时 |
-| 后台服务 watchdogd、PerfPowerServices、audiomxd、AppSSODaemon、cryptexd、apsd、msrpc.* | 关闭 | 这台平板上没有它们要用的硬件或服务，开着只会反复报错 |
+| 后台服务 watchdogd、PerfPowerServices、AppSSODaemon、cryptexd、apsd、msrpc.* | 关闭（`audiomxd` 仅在无人登录的登录窗口下暂停） | 这台平板上没有那些关闭服务要用的硬件或服务；`audiomxd` 在未登录时会反复重试蓝牙音频路由，登录后自动恢复以支持蓝牙耳机 |
 | 硬件视频解码 | 关闭 | 还有问题，见上一问 |
 
 壁纸、屏幕保护程序、唤醒时要不要密码和 Spotlight 都和原生一样。安全方面的不同见[安全说明](../SECURITY.md)。

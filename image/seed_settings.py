@@ -40,7 +40,7 @@ OFFLINE_SERVICES = ('com.apple.security.cryptexd', 'com.apple.apsd')
 # becomes the installed system, so Spotlight indexing (mds.index, mds.scan) stays on.
 DESKTOP_DISABLED = (
     'com.apple.watchdogd', 'com.apple.PerfPowerServices', 'com.apple.PerfPowerServicesExtended',
-    'com.apple.audiomxd', 'com.apple.AppSSODaemon', *OFFLINE_SERVICES,
+    'com.apple.AppSSODaemon', *OFFLINE_SERVICES,
     'com.apple.msrpc.wkssvc', 'com.apple.msrpc.netlogon', 'com.apple.msrpc.srvsvc',
     'com.apple.msrpc.echosvc', 'com.apple.msrpc.lsarpc', 'com.apple.msrpc.mdssvc',
 )
@@ -119,6 +119,8 @@ def launchd_overrides(settings, previous):
     disabled = original.copy()
     if settings.get('auto_login'):
         disabled.update(dict.fromkeys(DESKTOP_DISABLED, True))
+    # Earlier Data seeds disabled audiomxd before native audio and Bluetooth audio routing were wired up.
+    disabled.pop('com.apple.audiomxd', None)
     if settings.get('disable_fskitd', False):
         disabled['com.apple.filesystems.fskitd'] = True
     else:

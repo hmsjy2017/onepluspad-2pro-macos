@@ -402,8 +402,16 @@ Native peripheral and display integration:
   751a0a12a6169c1af1d1d9f3e2b7ae2a8bd004cb, BSD-2-Clause-Patent:
   PianoTorch/piano-torch, PianoDp state machine, PianoCamera framework,
   DPU M2, Night Shift and gop-shot; A830 fence snapshots
-  (1d91601, a939f26, 1c86f45); Bluetooth LE mask/NVM fixes (553f6af, 2f3c0e2).
+  (1d91601, a939f26, 1c86f45); Bluetooth LE mask, link-ready assist, radio
+  RSSI diagnostics, NVM bounds and stream reset fixes (553f6af, 062be50,
+  d01ac0c, 2f3c0e2, f644752), plus the piano-lw-quiet login-window audiomxd
+  helper (f91d006a78233de21679c4ee82d163b80e4fc8c3).
   XNU patches 0075/0076 are APSL-2.0.
+- UniXNU/QcaBluetooth (withered), 279e1caf48c491b4fe39ffbd64b8be95589be218,
+  BSD-2-Clause-Patent:
+  tools/build-support/bluetooth.py and drivers/soc/bluetooth/erhai-bluetooth.patch
+  align the macOS 27.3 Type-0 LE event mask (0x0086fa7f) with BLE 4.1-5.1
+  connection, parameter, advertising and PAST events.
 - https://github.com/yzddmr6/linux-sm8750,
   658c139dd9f3f51acd019545febb65f7a7956be2 and
   91cf63eb6f80c6dec942f7bdc95cb6b031677387, GPL-2.0-only:
@@ -419,7 +427,9 @@ Native peripheral and display integration:
   drivers/media/platform/qcom/camss/camss-csiphy-3ph-1-0.c;
   copyright 2011-2015 The Linux Foundation and 2016-2018 Linaro Ltd.
 - The Bluetooth kernel source base is UniXNU-xiaomipad8pro
-  3365412ecd7bfe63fd7a7c83e309a25c8bec6119 (BSD-2-Clause-Patent).
+  3365412ecd7bfe63fd7a7c83e309a25c8bec6119 (BSD-2-Clause-Patent), with local
+  H4 session reset, wakeup and FIFO sizing changes in
+  drivers/soc/bluetooth/erhai-bluetooth.patch.
   Display qualification and panel power contract headers are from
   751a0a12a6169c1af1d1d9f3e2b7ae2a8bd004cb of the same repository.
 

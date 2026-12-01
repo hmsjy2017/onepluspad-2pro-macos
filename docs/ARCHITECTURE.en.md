@@ -96,7 +96,7 @@ Storage write rule: code that can write internal storage accepts only partitions
 | Active pen | HID pen input, pressure, tilt and scan controls |
 | Keyboard cover | Keyboard, media keys, Caps state synchronization and sleep quiescing; the cover MCU's touchpad switch is turned on at each control session; gestures are recognized in the driver (`drivers/board/erhai/keyboard/TrackpadGestures.h`) |
 | Wi‑Fi | PianoWifi, WCN7860 firmware, supplicant, desktop toggle and CoreWLAN join program; 5 GHz WPA2, association through the system interface, DHCP, DNS and HTTPS access |
-| Bluetooth | WCN7860 firmware loaded from the stock `bluetooth_a` partition, HCI transport and BLE scan integration |
+| Bluetooth | WCN7860 firmware loaded from the stock `bluetooth_a` partition, HCI H4 transport, Type-0 LE event mask and link-ready assist (`piano-bt-lemask` / `piano-bt-lerdy`), BLE/Classic peripheral connection and `audiomxd` Bluetooth audio routing integration |
 | Sound | Native system audio output, six AW88261 amplifiers; ADSP firmware loaded read-only from the stock `modem_a` partition; WCD9390 dual microphones with 48 kHz stereo recording |
 | Battery and charging | System battery level, external power connection and net charging/discharging state; standard PD fixed 9 V charging, contract current limits and fallback |
 | Backlight and auto-brightness | System brightness control, synchronized dual backlights (two KTZ8868), ambient-light automatic brightness and display off/on |

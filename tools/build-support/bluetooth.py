@@ -20,6 +20,57 @@ SUPPORT = PROJECT / 'tools/build-support'
 CODE_NAMES = ('bin/bluetoothd', 'bin/BlueTool', 'lib/QcaBTType0.dylib',
               'helpers/piano-bt-runtime-mount', 'helpers/piano-bt-probe')
 REL_RUNTIME = ('bin/bluetoothd', 'bin/BlueTool', 'lib/QcaBTType0.dylib', 'bin/PianoBluetooth.runtime')
+# Standard BLE 4.1-5.1 LE meta-event bits matching Apple's native mask (0x10095d553) and Type0 capabilities:
+# 0x1f (4.0 base) | bit 5 (Remote Conn Param Req) | bit 6 (Data Length Change) | bit 9 (Enhanced Conn Complete)
+# | bit 11 (PHY Update Complete) | bit 12 (Extended Adv Report) | bits 13-15 (Periodic Adv Sync/Report/Lost)
+# | bits 17-18 (Adv Set Terminated / Scan Req Received) | bit 23 (PAST Received).
+THIRD_PARTY_LE_EVENT_MASK_VALUE = 0x0086fa7f
+
+PIANO_LW_QUIET_SH = '''#!/bin/sh
+# SPDX-License-Identifier: BSD-2-Clause-Patent
+# Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro/tree/main/tooling/native/piano-lw-quiet
+# Keep audiomxd paused (SIGSTOP) only while nobody is logged into /dev/console (where audiomxd retries
+# BTAudioRoutingRequest in a loop) and resume it (SIGCONT) as soon as a console user session is active.
+args=$(/usr/sbin/sysctl -n kern.piano_bootargs 2>/dev/null || /usr/sbin/sysctl -n kern.bootargs 2>/dev/null)
+case " $args " in *" piano-lw-quiet=0 "*) exit 0;; esac
+p0=$(/usr/bin/pgrep -x audiomxd | /usr/bin/head -1)
+[ -n "$p0" ] && /bin/kill -CONT "$p0" 2>/dev/null
+stopped=""
+resume() { [ -n "$stopped" ] && /bin/kill -CONT "$stopped" 2>/dev/null; stopped=""; }
+trap 'resume; exit 0' TERM INT HUP EXIT
+while :; do
+  u=$(/usr/bin/stat -f %Su /dev/console 2>/dev/null)
+  p=$(/usr/bin/pgrep -x audiomxd | /usr/bin/head -1)
+  if [ "$u" = root ] || [ "$u" = _windowserver ] || [ -z "$u" ]; then
+    if [ -n "$p" ] && [ "$p" != "$stopped" ]; then
+      resume
+      /bin/kill -STOP "$p" 2>/dev/null && stopped=$p && /usr/bin/logger -t piano-lw-quiet "audiomxd $p stopped (no console user)"
+    fi
+  elif [ -n "$stopped" ]; then
+    /usr/bin/logger -t piano-lw-quiet "audiomxd $stopped continued (console user $u)"
+    resume
+  fi
+  /bin/sleep 2
+done
+'''
+
+PIANO_LW_QUIET_PLIST = '''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.unixnu.piano-lw-quiet</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/sh</string>
+    <string>/usr/local/libexec/piano-lw-quiet</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ProcessType</key><string>Background</string>
+</dict>
+</plist>
+'''
 
 
 def _slice_arm64e(data):
@@ -231,7 +282,9 @@ def install_entries(root):
         (root / 'usr/local/libexec/piano-bluetooth-start', 0o755),
         (root / 'usr/local/libexec/piano-bt-runtime-mount', 0o755),
         (root / 'usr/local/libexec/piano-bt-probe', 0o755),
+        (root / 'usr/local/libexec/piano-lw-quiet', 0o755),
         (root / 'Library/LaunchDaemons/com.unixnu.piano-bluetooth-path1.plist', 0o644),
+        (root / 'Library/LaunchDaemons/com.unixnu.piano-lw-quiet.plist', 0o644),
     ]
     return entries
 
@@ -311,6 +364,8 @@ def artifacts(output, inputs, build):
     (work / 'bluetoothd.entitlements.plist').write_bytes(entitlements_xml)
     (work / 'qbt_macos27_layout.h').write_text(nbt.layout_header())
     patched = image.vendor_routing().volatile_root_keys().h4_shutdown().capability_adapter()
+    patched.put(nbt.THIRD_PARTY_LE_EVENT_MASK, [THIRD_PARTY_LE_EVENT_MASK_VALUE, 0],
+                [0x1f | nbt.LE_EXTENDED_ADVERTISING_REPORT_BIT, 0])
     (work / 'bluetoothd.patched').write_bytes(patched.data)
 
     build['graphics_compile'](output, inputs, 'bluetooth.py')
@@ -321,6 +376,8 @@ def artifacts(output, inputs, build):
         raise ValueError('Signed bluetoothd ABI or UUID changed')
     if final_img.data.count(nbt.NATIVE_DYLIB + b'\0') != 1:
         raise ValueError('bluetoothd capability dylib load command missing')
+    if struct.unpack_from('<Q', final_img.data, final_img.offset(nbt.THIRD_PARTY_LE_EVENT_MASK))[0] != THIRD_PARTY_LE_EVENT_MASK_VALUE:
+        raise ValueError('Signed bluetoothd third-party LE event mask mismatch')
     if plistlib.loads(_extract_entitlements(daemon.read_bytes())) != plistlib.loads(entitlements_xml):
         raise ValueError('Signed bluetoothd entitlements differ from original')
 
@@ -383,12 +440,17 @@ done'''
         exit 1
     }
 done'''
-    new_bootstrap = '''for service in com.apple.BlueTool com.apple.bluetoothd; do
+    new_bootstrap = '''if [ -f /System/Library/LaunchDaemons/com.apple.audiomxd.plist ]; then
+    /bin/launchctl enable system/com.apple.audiomxd >/dev/null 2>&1 || true
+    /bin/launchctl print system/com.apple.audiomxd >/dev/null 2>&1 || \\
+        /bin/launchctl bootstrap system /System/Library/LaunchDaemons/com.apple.audiomxd.plist >/dev/null 2>&1 || true
+fi
+for service in com.apple.BlueTool com.apple.bluetoothd; do
     /bin/launchctl enable "system/$service" >/dev/null 2>&1 || true
     ok=0
     b=0
     while [ "$b" -lt 5 ]; do
-        if /bin/launchctl print "system/$service" >/dev/null 2>&1 || \
+        if /bin/launchctl print "system/$service" >/dev/null 2>&1 || \\
            /bin/launchctl bootstrap system "/System/Library/LaunchDaemons/$service.plist"; then
             ok=1
             break
@@ -407,8 +469,10 @@ done'''
         start_sh.replace(old_bootout, new_bootout, 1).replace(old_bootstrap, new_bootstrap, 1))
     shutil.copyfile(runtime / 'helpers/piano-bt-runtime-mount', libexec / 'piano-bt-runtime-mount')
     shutil.copyfile(runtime / 'helpers/piano-bt-probe', libexec / 'piano-bt-probe')
+    (libexec / 'piano-lw-quiet').write_text(PIANO_LW_QUIET_SH)
     shutil.copyfile(src / 'com.unixnu.piano-bluetooth-path1.plist',
                     daemons / 'com.unixnu.piano-bluetooth-path1.plist')
+    (daemons / 'com.unixnu.piano-lw-quiet.plist').write_text(PIANO_LW_QUIET_PLIST)
 
     for p, mode in install_entries(install):
         p.chmod(mode)
@@ -419,7 +483,8 @@ done'''
                   'private/var/piano/bluetooth-path1',
                   'private/var/piano/bluetooth-path1/bin',
                   'private/var/piano/bluetooth-path1/lib',
-                  'usr/local/libexec'):
+                  'usr/local/libexec',
+                  'Library/LaunchDaemons'):
             _tar_dir(tar, d)
         for p, mode in install_entries(install):
             info = tar.gettarinfo(str(p), arcname=str(p.relative_to(install)))

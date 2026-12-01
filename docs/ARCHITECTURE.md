@@ -96,7 +96,7 @@ Ubuntu 与 Android 通过已有的 `erhai-switch` 切换时，需要同步更新
 | 主动笔 | HID 笔输入、压感、倾斜与扫描开关 |
 | 键盘盖 | 键盘、媒体键、Caps 状态同步、睡眠停机；每次控制会话打开盖子 MCU 的触控板开关；手势在驱动里识别（`drivers/board/erhai/keyboard/TrackpadGestures.h`） |
 | Wi‑Fi | PianoWifi、WCN7860 固件、supplicant、桌面开关和 CoreWLAN 入网程序；5 GHz WPA2、系统接口关联、DHCP、DNS 与 HTTPS 访问 |
-| 蓝牙 | WCN7860 固件从原厂 `bluetooth_a` 分区加载，HCI 传输与 BLE 扫描接入 |
+| 蓝牙 | WCN7860 固件从原厂 `bluetooth_a` 分区加载，HCI H4 传输、Type-0 LE 事件掩码与链路就绪辅助（`piano-bt-lemask` / `piano-bt-lerdy`）、BLE/经典蓝牙外设连接与 `audiomxd` 蓝牙音频路由接入 |
 | 声音 | 系统原生音频输出、六路 AW88261 功放；ADSP 固件从原厂 `modem_a` 分区只读加载；WCD9390 双麦 48 kHz 双声道录音 |
 | 电池与充电 | 系统电量、电源接入与净充放电状态；标准 PD 固定 9 V 充电、合同电流限制与回退 |
 | 背光与自动亮度 | 系统亮度调节、两颗 KTZ8868 双背光同步、环境光传感器自动亮度与显示熄屏/唤醒 |
