@@ -327,14 +327,15 @@ hall_active_low = true
 lid_enabled = true
 kbd_gpio = 96
 # PSCI idle/suspend levels: 1 ret (core), 2 cl5 (cluster), 3 ss3 (CPU subsystem, requires LLCC ISLAND1).
-cpuidle = 2
-state = 2
-poll_ms = 200
+cpuidle = 3
+cpuidle_log_period_s = 0
+state = 3
+poll_ms = 250
 # 0x01 power-key | 0x02 cover-open | 0x04 usb | 0x08 volume-down | 0x10 keyboard
 wake_mask = 0x1f
 cancel_enabled = true
-# Opt-in CX/DDR deep sleep: programs LLCC ISLAND1 (SCID 12) and promotes cpuidle/state to ss3 (3).
-llcc_island = false
+# Reserves LLCC ISLAND1 (SCID 12, res_ways 0x7fffffff) via PianoA830 and live-checks it before ss3 (CX/DDR collapse).
+llcc_island = true
 
 [video]
 carveout_base = 0x9c300000
@@ -446,6 +447,18 @@ memory = "paged"
 # about half of this board's 15144 MiB, and the first figure to revisit with measured desktop peaks.
 mapped_cap_mib = 7168
 render_reserve_mib = 1536
+# Runtime GPU idle policy (piano-gpu-idle): 2 drops boot DDR vote to the display scanout floor and enters slumber after 1 s quiet.
+idle_mode = 2
+
+[ufs]
+# Runtime UFSHCI auto-hibernate idle timer in ms (native-ufs-ahit) and read-worker poll nap in us (native-ufs-nap).
+ahit_ms = 15
+nap_us = 25
+
+[thermal]
+# OnePlus Pad 2 Pro Linux TuneD erhai-power-saver CPU ceilings (kHz) for Low Power Mode and display-off idle, plus dark poll period.
+saver_cap_khz = [1785600, 1958400]
+dark_poll_ms = 1000
 
 # OPD2413 512 GB stock geometry; prepare-dualboot.py at the installer source pin.
 # Existing userdata is deliberately not moved to a new alignment.

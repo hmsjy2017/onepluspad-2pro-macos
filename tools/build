@@ -241,7 +241,7 @@ def power_version(output):
         digest.update(path.relative_to(REPO).as_posix().encode() + b'\0' + path.read_bytes() + b'\0')
     # The battery publisher and GLINK client compile against the audio provider's staged headers.
     staged = output / 'audio/source/package'
-    for member in ('PianoPower/ChargeContract.h', 'include/PianoAdspContract.h'):
+    for member in ('PianoPower/ChargeContract.h', 'include/PianoAdspContract.h', 'include/PianoDisplayFollow.h'):
         header = staged / member
         if not header.is_file():
             return None
@@ -262,7 +262,9 @@ def bluetooth_tools():
 
 
 def thermal_version():
-    state = hashlib.sha256(audio_tools()['compiler_inputs']())
+    board = tomllib.loads((REPO / 'boards/erhai/board.toml').read_text())['thermal']
+    state = hashlib.sha256(json.dumps(board, sort_keys=True).encode())
+    state.update(audio_tools()['compiler_inputs']())
     for path in sorted((REPO / 'drivers/soc/thermal').rglob('*')):
         if path.is_file() and path.suffix in ('.cpp', '.h', '.json'):
             state.update(path.relative_to(REPO).as_posix().encode() + b'\0' + path.read_bytes())
@@ -796,15 +798,19 @@ def pack_boot(output, inputs, data, trust, persistent=False, esp=False, reset_af
                  else f' data-persist=0 data-volatile-mib={volatile_data_mib(memory_map)} data-volatile-reserve-mib=512')
         board = tomllib.loads((REPO / 'boards/erhai/board.toml').read_text())
         gpu = board['gpu']
+        ufs = board['ufs']
         args += (f' piano-gpu-mem={gpu["memory"]} piano-gpu-mem-cap-mib={gpu["mapped_cap_mib"]}'
-                 f' piano-gpu-mem-ws-reserve-mib={gpu["render_reserve_mib"]}')
+                 f' piano-gpu-mem-ws-reserve-mib={gpu["render_reserve_mib"]} piano-gpu-idle={gpu["idle_mode"]}')
+        args += f' native-ufs-ahit={ufs["ahit_ms"]} native-ufs-nap={ufs["nap_us"]}'
         rtc_off = board['rtc']['sdam_offset']
         sleep_cfg = board['sleep']
         input_cfg = board['input']
         cpuidle_lvl = 3 if sleep_cfg['llcc_island'] else sleep_cfg['cpuidle']
+        cpuidle_period = 60 if development else sleep_cfg['cpuidle_log_period_s']
         sleep_lvl = 3 if sleep_cfg['llcc_island'] else sleep_cfg['state']
         cancel = int(sleep_cfg['cancel_enabled'])
-        args += f' piano-backlight=2 piano-backlight-auto=1 piano-rotate=3 native-gop-display-builtin=1 piano-input=1 piano-input-dark=100 piano-cpuidle={cpuidle_lvl}'
+        args += (f' piano-backlight=2 piano-backlight-auto=1 piano-rotate=3 native-gop-display-builtin=1 piano-input=1 piano-input-dark=100'
+                 f' piano-cpuidle={cpuidle_lvl} piano-cpuidle-period={cpuidle_period}')
         args += f' piano-rtc=1 piano-rtc-sdam-offset={rtc_off:#x}'
         # piano-gpu-cohtest=1: the GPU self-test proves cached IO coherence (the Adreno SMMU is dma-coherent in Linux's
         # sm8750.dtsi) and then maps GPU-writable shared buffers cached and coherent instead of uncached.

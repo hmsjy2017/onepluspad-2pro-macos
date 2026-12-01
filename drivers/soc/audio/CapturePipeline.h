@@ -8,6 +8,7 @@ namespace erhaicapture {
 // The single adsp_apps worker owns graph state. Only the codec operation runs on a thread call.
 bool initialize(IOService *service, IOLock *lock, PianoAdspChannel *channel, void (*notifyLocked)());
 void requestLocked(bool input);
+void suspendLocked(bool suspending);
 unsigned popLocked(int16_t *stereo, unsigned frames);
 void controlLocked(int level, int mute);
 bool needsStartLocked();

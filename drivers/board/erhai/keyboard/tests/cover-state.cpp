@@ -59,5 +59,13 @@ int main() {
     assert(parser.junk==expected && parser.junkTail[(parser.junk-1)%16]==0xfe);
     feed(touch);
     assert(frames==4 && parser.touchHeaders==1 && parser.junk==expected);
+    assert(erhaiwire::unpoweredPollMs(true,false,10,1)==20);
+    assert(erhaiwire::unpoweredPollMs(true,true,10,0)==50);
+    assert(erhaiwire::unpoweredPollMs(false,true,10,0)==50);
+    assert(erhaiwire::unpoweredPollMs(false,false,0,1)==20);
+    assert(erhaiwire::unpoweredPollMs(false,false,2,0)==20);
+    assert(erhaiwire::unpoweredPollMs(false,false,3,-1)==250);
+    assert(erhaiwire::unpoweredPollMs(false,false,3,1)==250);
+    assert(erhaiwire::unpoweredPollMs(false,false,3,0)==500);
     puts("cover state PASS");
 }

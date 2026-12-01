@@ -88,20 +88,20 @@ Storage write rule: code that can write internal storage accepts only partitions
 
 | Subsystem | Implementation |
 | --- | --- |
-| CPU and memory | All eight CPU cores enabled; usable memory follows the target memory map, about 14.8 GiB on the 16 GB model. The memory map is read from this tablet before building. PianoThermal scales frequency with load and keeps thermal protection |
-| System root volume | macOS is read from internal UFS storage |
-| Display and graphics | Rendered by the Adreno 830 GPU (Turnip) with native DPU zero-copy flips and neutral PCC color matrix; measured panel scan rate about 119.876 Hz (not an application frame-rate claim) |
+| CPU and memory | All eight CPU cores enabled; usable memory follows the target memory map, about 14.8 GiB on the 16 GB model. The memory map is read from this tablet before building. PianoThermal scales frequency with load, caches SCMI levels, applies Low Power Mode and dark-screen caps, drops to minimum levels across sleep, and keeps thermal protection |
+| System root volume | macOS is read from internal UFS storage with UFSHCI hardware auto-hibernate (`native-ufs-ahit=15`) and read-worker poll naps (`native-ufs-nap=25`) |
+| Display and graphics | Rendered by the Adreno 830 GPU (Turnip) with runtime idle slumber (`piano-gpu-idle=2`), native DPU zero-copy flips and neutral PCC color matrix; measured panel scan rate about 119.876 Hz (not an application frame-rate claim) |
 | Applications | Command-line programs and AppKit windows, including ad-hoc signed applications; keyboard editing and saving in original CotEditor |
 | Touchscreen | Controller initialization, firmware communication, HID input driver integration, SPI CPU-idle latency holds and sleep quiescing / wake firmware verification |
 | Active pen | HID pen input, pressure, tilt and scan controls |
-| Keyboard cover | Keyboard, media keys, Caps state synchronization, sleep quiescing and open-cover pogo attach wake latching (`gpio96`); the cover MCU's touchpad switch is turned on at each control session; gestures are recognized in the driver (`drivers/board/erhai/keyboard/TrackpadGestures.h`) |
+| Keyboard cover | Keyboard, media keys, Caps state synchronization, detached pogo poll backoff, sleep quiescing and open-cover pogo attach wake latching (`gpio96`); the cover MCU's touchpad switch is turned on at each control session; gestures are recognized in the driver (`drivers/board/erhai/keyboard/TrackpadGestures.h`) |
 | Wi‑Fi | PianoWifi, WCN7860 firmware, supplicant, desktop toggle and CoreWLAN join program; 5 GHz WPA2, association through the system interface, DHCP, DNS and HTTPS access |
 | Bluetooth | WCN7860 firmware loaded from the stock `bluetooth_a` partition, HCI transport and BLE scan integration |
-| Sound | Native system audio output, six AW88261 amplifiers; ADSP firmware loaded read-only from the stock `modem_a` partition; WCD9390 dual microphones with 48 kHz stereo recording |
-| Battery and charging | System battery level, external power connection and net charging/discharging state; standard PD fixed 9 V charging, contract current limits, pre-sleep 5 V handover and wake resynchronization |
+| Sound | Native system audio output, six AW88261 amplifiers; ADSP firmware loaded read-only from the stock `modem_a` partition; WCD9390 dual microphones with 48 kHz stereo recording; releases LPASS clocks when idle and unwinds amplifiers and active streams across system sleep |
+| Battery and charging | System battery level, external power connection and net charging/discharging state; standard PD fixed 9 V charging, contract current limits, stretched dark-unplugged polling, pre-sleep 5 V handover and wake resynchronization |
 | Backlight and auto-brightness | System brightness control, synchronized dual backlights (two KTZ8868), ambient-light automatic brightness, display off/on and synchronous system-sleep backlight cut-off |
 | Auto-rotation | Accelerometer-driven four-edge screen rotation with synchronized touch coordinate mapping |
-| Sleep and wake | Cluster-level `cl5` (`piano-sleep-state=2`, 200 ms poll) `s2idle` deep standby with power-key, PM8550 GPIO6 volume-down, hall-lid open, pogo keyboard attach, USB-C plug/unplug and timer wake, UFS/GPU suspend-cancel protection (`piano-sleep-cancel=1`), dark-screen GPU slumber (`piano-screenoff=2`), opt-in `ss3` LLCC island sleep (`llcc_island = true` in `boards/erhai/board.toml`), and automatic Wi‑Fi rejoin |
+| Sleep and wake | CPU-subsystem `ss3` (`piano-cpuidle=3`, `piano-sleep-state=3`, 250 ms poll) `s2idle` deep standby with `LLCC ISLAND1` reserved by PianoA830 and live-verified before entry (`piano-llcc-island=1 piano-llcc-island-live=1`, falling back to cluster `cl5` if unreserved), power-key, PM8550 GPIO6 volume-down, hall-lid open, pogo keyboard attach, USB-C plug/unplug and timer wake, UFS/GPU suspend-cancel protection (`piano-sleep-cancel=1`), dark-screen GPU slumber (`piano-screenoff=2`), and automatic Wi‑Fi rejoin |
 | USB-C | Type-C UCSI role notifications and xHCI host controller loan/return switching. In device mode the development configuration provides live kernel logs, a userspace serial console, keyboard and pointer input, and CDC-NCM file transfer |
 | Video decoding | Iris VPU 3.5 driver and VideoToolbox integration; VideoToolbox is not taken over by default (`piano-video-vt=0`), and 1080p H.264/HEVC playback still has problems |
 | External displays | USB-C port state is available; actual DP link training and external scanout remain unimplemented |

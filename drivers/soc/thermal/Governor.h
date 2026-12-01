@@ -136,4 +136,44 @@ inline unsigned loadLevel(const scmi::Domain &dom, unsigned current, unsigned pe
   return scmi::slowestAtLeast(dom, uint32_t(uint64_t(dom.levels[current].khz) * permille / kTargetPermille));
 }
 
+// Combine an explicit sysctl ceiling with the board's Power Saver / display-off ceiling (0 = uncapped).
+inline unsigned effectiveCapKhz(unsigned manualCapKhz, unsigned saverCapKhz, bool powerSaver, bool displayDark)
+{
+  unsigned cap = manualCapKhz;
+  if ((powerSaver || displayDark) && saverCapKhz && (!cap || saverCapKhz < cap))
+    cap = saverCapKhz;
+  return cap;
+}
+
+// Select the target SCMI performance index under the active mode, ceiling and thermal pressure.
+inline unsigned selectTargetLevel(const scmi::Domain &dom, int mode, int savedLevel, unsigned fixedKhz,
+                                  int currentLevel, unsigned demandPermille, unsigned capKhz, unsigned pressure)
+{
+  if (!dom.count) return 0;
+  unsigned target = dom.count - 1;
+  if (mode == 0 && savedLevel >= 0 && unsigned(savedLevel) < dom.count) target = unsigned(savedLevel);
+  if (mode == 1 && fixedKhz) target = scmi::fastestAtMost(dom, fixedKhz);
+  if (mode == 2 && currentLevel >= 0) target = loadLevel(dom, unsigned(currentLevel), demandPermille);
+  if (capKhz) {
+    const unsigned ceiling = scmi::fastestAtMost(dom, capKhz);
+    if (target > ceiling) target = ceiling;
+  }
+  if (pressure == 2) target = 0;
+  else if (pressure == 1 && target) --target;
+  return target;
+}
+
+// Stretch the poll timer while the display is off and no thermal trip is active.
+inline unsigned pollIntervalMs(unsigned baseMs, unsigned darkMs, bool displayDark, bool thermalActive)
+{
+  if (displayDark && !thermalActive && darkMs > baseMs) return darkMs;
+  return baseMs;
+}
+
+// Query SCMI hardware clock level only when uncached or periodically for verification.
+inline bool needsScmiRefresh(int cachedLevel, uint64_t polls, unsigned verifyEvery = 60)
+{
+  return cachedLevel < 0 || (verifyEvery && (polls % verifyEvery) == 0);
+}
+
 }  // namespace pianothermal::governor

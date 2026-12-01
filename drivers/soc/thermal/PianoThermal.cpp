@@ -17,6 +17,15 @@
 #include "Scmi.h"
 #include "PmicAdc.h"
 #include "Governor.h"
+#if __has_include("ErhaiThermalParams.h")
+#include "ErhaiThermalParams.h"
+#else
+#define ERHAI_THERMAL_SAVER_CAP0_KHZ 1785600u
+#define ERHAI_THERMAL_SAVER_CAP1_KHZ 1958400u
+#define ERHAI_THERMAL_DARK_POLL_MS 1000u
+#endif
+#include <PianoPowerContract.h>
+#include <PianoDisplayFollow.h>
 using namespace pianothermal;
 
 extern "C" {
@@ -32,6 +41,10 @@ namespace {
 // Configuration is atomic; only the workloop owns the SCMI channel.
 // 0 restores the boot level, 1 fixes the requested kHz, 2 follows the CPU demand (Governor.h).
 int cpuMode=2, fixed0=0, fixed1=0, cap0=0, cap1=0, allClusters=1;
+uint32_t thermalProfile=0;   // PianoPolicy "piano-thermal-profile": 0 auto, 1 Power Saver
+constexpr unsigned kSaverCapKhz[2]={ERHAI_THERMAL_SAVER_CAP0_KHZ, ERHAI_THERMAL_SAVER_CAP1_KHZ};
+pianodisplay::Follow displayFollow;
+
 int config SYSCTL_HANDLER_ARGS {
     int value=__atomic_load_n(static_cast<int *>(arg1),__ATOMIC_RELAXED);
     int error=sysctl_handle_int(oidp,&value,0,req);
@@ -127,6 +140,7 @@ class PianoThermal : public IOService {
     scmi::Channel channel;
     scmi::Domain domains[2]{};
     int saved[2]={-1,-1}, applied[2]={-1,-1};
+    uint32_t pubTargetKhz[2]={~0u,~0u}, pubCurrentKhz[2]={~0u,~0u}, pubPressure[2]={~0u,~0u}, pubStatus[2]={~0u,~0u};
     struct Load { uint32_t ticks[CPU_STATE_MAX]{}; bool valid=false; } loads[64];
     unsigned busy[2]{}, task[2]{}, demand[2]{}, sampleMs=100, cpus=0;
     uint64_t boostSamples[2]{}, raisedSamples[2]{}, levelChanges[2]{}, busyTicks[64]{};
@@ -135,22 +149,43 @@ class PianoThermal : public IOService {
     bool taskDemand=false;
     int appliedClassPolicy=-1;
     void applyClassPolicy();
-    void readLoad();
+    void readLoad(bool publish);
     unsigned active[3]{}, gpuKhz=0, xoStage=0;
-    bool parked=false, halting=false, attached=false;
-    uint64_t polls=0;
+    bool parked=false, halting=false, attached=false, pmJoined=false, suspended=false;
+    uint64_t polls=0, nextAdcUs=0;
     IOWorkLoop *loop=nullptr;
     IOTimerEventSource *timer=nullptr;
     thread_call_t shutdownCall=nullptr;
+    thread_call_t wakePollCall=nullptr;
     void initScmi();
     void initAdc();
-    void scaleCpu(unsigned domain,unsigned pressure);
+    void scaleCpu(unsigned domain,unsigned pressure,bool publish);
     void poll();
     void cleanup();
+    IOReturn powerAction(unsigned long state);
+    static IOReturn runPowerAction(OSObject *owner,void *arg0,void *,void *,void *) {
+        return static_cast<PianoThermal *>(owner)->powerAction(reinterpret_cast<uintptr_t>(arg0));
+    }
+    static IOReturn runWakePollAction(OSObject *owner,void *,void *,void *,void *) {
+        auto *self=static_cast<PianoThermal *>(owner);
+        if (self->attached && !self->suspended && !self->halting) self->timer->setTimeoutMS(1);
+        return kIOReturnSuccess;
+    }
+    static void wakePoll(thread_call_param_t param,thread_call_param_t) {
+        auto *self=static_cast<PianoThermal *>(param);
+        if (self && self->loop) self->loop->runAction(runWakePollAction,self);
+    }
+    static void displayChanged(void *ctx,int state) {
+        auto *self=static_cast<PianoThermal *>(ctx);
+        if (state==pianodisplay::kOn && self && self->wakePollCall) thread_call_enter(self->wakePollCall);
+    }
     static void tick(OSObject *owner,IOTimerEventSource *) { static_cast<PianoThermal *>(owner)->poll(); }
 public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
+    IOReturn setPowerState(unsigned long state,IOService *whatDevice) override;
+    IOReturn callPlatformFunction(const OSSymbol *functionName,bool waitForFunction,
+                                  void *param1,void *param2,void *param3,void *param4) override;
 };
 OSDefineMetaClassAndStructors(PianoThermal,IOService)
 
@@ -216,7 +251,7 @@ void PianoThermal::applyClassPolicy() {
     setProperty("all-clusters",value!=0);
 }
 
-void PianoThermal::readLoad() {
+void PianoThermal::readLoad(bool publish) {
     busy[0]=busy[1]=task[0]=task[1]=0;
     const uint64_t now=mach_absolute_time();
     const auto *topology=ml_get_topology_info();
@@ -250,64 +285,91 @@ void PianoThermal::readLoad() {
         if (i>=cpus) cpus=i+1;
     }
     for (unsigned d=0; d<2; ++d) demand[d]=task[d]>busy[d]?task[d]:busy[d];
-    setArray(this,"cpu-busy-ticks",busyTicks,cpus);
+    if (publish) setArray(this,"cpu-busy-ticks",busyTicks,cpus);
 }
 
-void PianoThermal::scaleCpu(unsigned d,unsigned pressure) {
+void PianoThermal::scaleCpu(unsigned d,unsigned pressure,bool publish) {
     auto &dom=domains[d];
     if (!dom.count) return;
-    int current=-1;
-    int status=scmi::levelGet(channel,dom,d,current);
+    int current=applied[d];
+    int status=0;
+    if (governor::needsScmiRefresh(current,polls)) {
+        status=scmi::levelGet(channel,dom,d,current);
+        if (!status && current>=0) applied[d]=current;
+    }
     // Time at each level: the level read back at the previous sample held until this one.
     const uint64_t now=mach_absolute_time();
     if (residencyLevel[d]>=0 && now>residencyStamp[d]) residency[d][residencyLevel[d]]+=now-residencyStamp[d];
     residencyStamp[d]=now;
     const int mode=__atomic_load_n(&cpuMode,__ATOMIC_RELAXED);
-    unsigned cap=__atomic_load_n(d?&cap1:&cap0,__ATOMIC_RELAXED);
-    unsigned fixed=__atomic_load_n(d?&fixed1:&fixed0,__ATOMIC_RELAXED);
-    unsigned target=dom.count-1;
-    if (mode==0 && saved[d]>=0) target=saved[d];
-    if (mode==1 && fixed) target=scmi::fastestAtMost(dom,fixed);
+    const unsigned manualCap=__atomic_load_n(d?&cap1:&cap0,__ATOMIC_RELAXED);
+    const unsigned fixed=__atomic_load_n(d?&fixed1:&fixed0,__ATOMIC_RELAXED);
+    const bool saver=__atomic_load_n(&thermalProfile,__ATOMIC_ACQUIRE)!=0;
+    const bool dark=displayFollow.dark();
+    const unsigned cap=governor::effectiveCapKhz(manualCap,kSaverCapKhz[d],saver,dark);
     if (current>=0) {
         const unsigned level=governor::loadLevel(dom,unsigned(current),demand[d]);
         // Samples where per-core busy time alone would have asked for less: a task between cores.
         if (level>governor::loadLevel(dom,unsigned(current),busy[d])) ++raisedSamples[d];
-        if (mode==2) target=level;
     }
-    if (cap) { unsigned ceiling=scmi::fastestAtMost(dom,cap); if (target>ceiling) target=ceiling; }
-    if (pressure==2) target=0;
-    else if (pressure==1 && target) --target;
+    const unsigned target=governor::selectTargetLevel(dom,mode,saved[d],fixed,current,demand[d],cap,pressure);
     char name[48];
-    snprintf(name,sizeof(name),"cpu%u-target-khz",d); setProperty(name,dom.levels[target].khz,32);
-    snprintf(name,sizeof(name),"cpu%u-thermal-pressure",d); setProperty(name,pressure,32);
+    if (pubTargetKhz[d]!=dom.levels[target].khz) {
+        pubTargetKhz[d]=dom.levels[target].khz;
+        snprintf(name,sizeof(name),"cpu%u-target-khz",d); setProperty(name,pubTargetKhz[d],32);
+    }
+    if (pubPressure[d]!=pressure) {
+        pubPressure[d]=pressure;
+        snprintf(name,sizeof(name),"cpu%u-thermal-pressure",d); setProperty(name,pressure,32);
+    }
+    bool changed=false;
     if (dom.canSet && (current<0 || target!=unsigned(current))) {
         status=scmi::levelSet(channel,dom,d,target);
-        if (!status) { applied[d]=target; ++levelChanges[d]; }
-        // Read back: a requested level is not a measured clock.
-        if (!status) status=scmi::levelGet(channel,dom,d,current);
+        if (!status) {
+            ++levelChanges[d];
+            changed=true;
+            // Read back: a requested level is not a measured clock.
+            status=scmi::levelGet(channel,dom,d,current);
+            applied[d]=(!status && current>=0) ? current : int(target);
+        } else {
+            applied[d]=-1;
+        }
     }
     if (!status && current<0) status=-2;
     residencyLevel[d]=status ? -1 : current;
     if (!status && current==int(dom.count-1) && demand[d]>=governor::kBoostPermille) ++boostSamples[d];
-    snprintf(name,sizeof(name),"cpu%u-boost-samples",d); setProperty(name,boostSamples[d],64);
-    snprintf(name,sizeof(name),"cpu%u-task-raised-samples",d); setProperty(name,raisedSamples[d],64);
-    snprintf(name,sizeof(name),"cpu%u-level-changes",d); setProperty(name,levelChanges[d],64);
-    uint64_t ms[scmi::kMaxLevels];
-    for (unsigned i=0; i<dom.count; ++i) { absolutetime_to_nanoseconds(residency[d][i],&ms[i]); ms[i]/=1000000; }
-    snprintf(name,sizeof(name),"cpu%u-residency-ms",d); setArray(this,name,ms,dom.count);
-    snprintf(name,sizeof(name),"cpu%u-current-khz",d);
-    if (!status && current>=0) setProperty(name,dom.levels[current].khz,32);
-    else removeProperty(name);
-    snprintf(name,sizeof(name),"cpu%u-scmi-status",d); setProperty(name,uint32_t(status),32);
-    snprintf(name,sizeof(name),"cpu%u-busy-permille",d); setProperty(name,busy[d],32);
-    snprintf(name,sizeof(name),"cpu%u-task-permille",d); setProperty(name,task[d],32);
-    snprintf(name,sizeof(name),"cpu%u-demand-permille",d); setProperty(name,demand[d],32);
+    const uint32_t currentKhz=(!status && current>=0) ? dom.levels[current].khz : 0u;
+    if (pubCurrentKhz[d]!=currentKhz) {
+        pubCurrentKhz[d]=currentKhz;
+        snprintf(name,sizeof(name),"cpu%u-current-khz",d);
+        if (currentKhz) setProperty(name,currentKhz,32);
+        else removeProperty(name);
+    }
+    if (pubStatus[d]!=uint32_t(status)) {
+        pubStatus[d]=uint32_t(status);
+        snprintf(name,sizeof(name),"cpu%u-scmi-status",d); setProperty(name,uint32_t(status),32);
+    }
+    if (publish || changed) {
+        snprintf(name,sizeof(name),"cpu%u-level-changes",d); setProperty(name,levelChanges[d],64);
+    }
+    if (publish) {
+        snprintf(name,sizeof(name),"cpu%u-boost-samples",d); setProperty(name,boostSamples[d],64);
+        snprintf(name,sizeof(name),"cpu%u-task-raised-samples",d); setProperty(name,raisedSamples[d],64);
+        uint64_t ms[scmi::kMaxLevels];
+        for (unsigned i=0; i<dom.count; ++i) { absolutetime_to_nanoseconds(residency[d][i],&ms[i]); ms[i]/=1000000; }
+        snprintf(name,sizeof(name),"cpu%u-residency-ms",d); setArray(this,name,ms,dom.count);
+        snprintf(name,sizeof(name),"cpu%u-busy-permille",d); setProperty(name,busy[d],32);
+        snprintf(name,sizeof(name),"cpu%u-task-permille",d); setProperty(name,task[d],32);
+        snprintf(name,sizeof(name),"cpu%u-demand-permille",d); setProperty(name,demand[d],32);
+    }
 }
 
 void PianoThermal::poll() {
+    if (suspended) return;
     const bool log=!(polls++%600);
+    const bool publish=(polls==1) || (polls%10==0) || log;
     applyClassPolicy();
-    readLoad();
+    readLoad(publish);
     bool critical=false;
     for (unsigned c=0; c<4; ++c) {
         if (!tm[c].base) continue;
@@ -333,7 +395,7 @@ void PianoThermal::poll() {
         }
     }
     if (critical) {
-        for (unsigned d=0; d<2; ++d) scaleCpu(d,2);
+        for (unsigned d=0; d<2; ++d) scaleCpu(d,2,true);
         piano_thermal_state=3;
         adreno830_dcvs_park();
         if (!halting) {
@@ -344,7 +406,9 @@ void PianoThermal::poll() {
         timer->setTimeoutMS(1000);
         return;
     }
-    if (adcReady && polls%10==1) {
+    const bool dark=displayFollow.dark();
+    const uint64_t now=nowUs(nullptr);
+    if (adcReady && now>=nextAdcUs) {
         adc::Reading reading;
         auto err=adc.convert(adc::xo,reading);
         if (err==adc::Err::none) {
@@ -357,20 +421,69 @@ void PianoThermal::poll() {
             IOLog("PianoThermal: XO unavailable (%s)\n",adc::errName(err));
             if (adc.stopped!=adc::Err::none) adcReady=false;
         }
+        nextAdcUs=now+((dark && !xoStage) ? 5000000ull : 1000000ull);
     }
-    for (unsigned d=0; d<2; ++d) scaleCpu(d,active[d]?2:xoStage);
+    for (unsigned d=0; d<2; ++d) scaleCpu(d,active[d]?2:xoStage,publish);
     unsigned cap=active[2]?erhai::lowestGpuKhz:(xoStage?erhai::xoGpuKhz:0);
     if (!parked && gpuKhz!=cap) {
         if (gpuCeiling(cap)) gpuKhz=cap;
         else if (cap) { adreno830_dcvs_park(); parked=true; }
     }
-    piano_thermal_state=(active[0] || active[1] || active[2] || xoStage) ? 2 : 0;
+    const bool thermalActive=(active[0] || active[1] || active[2] || xoStage);
+    piano_thermal_state=thermalActive ? 2 : 0;
     if (log) {
         uint32_t flags=0;
         int temperature=adreno830_thermal_state(&flags);
         IOLog("PianoThermal: GPU %d deci-C flags %#x; thermal state %d\n",temperature,flags,piano_thermal_state);
     }
-    timer->setTimeoutMS(sampleMs);
+    timer->setTimeoutMS(governor::pollIntervalMs(sampleMs,ERHAI_THERMAL_DARK_POLL_MS,dark,thermalActive));
+}
+
+IOReturn PianoThermal::powerAction(unsigned long state) {
+    if (state==pianopower::kOff) {
+        if (suspended) return kIOReturnSuccess;
+        suspended=true;
+        if (attached) timer->cancelTimeout();
+        for (unsigned d=0; d<2; ++d) {
+            if (domains[d].count && domains[d].canSet && applied[d]!=0) {
+                if (!scmi::levelSet(channel,domains[d],d,0)) {
+                    applied[d]=0;
+                    ++levelChanges[d];
+                } else {
+                    applied[d]=-1;
+                }
+            }
+        }
+    } else if (suspended) {
+        suspended=false;
+        for (auto &l:loads) l.valid=false;
+        const uint64_t now=mach_absolute_time();
+        residencyStamp[0]=residencyStamp[1]=now;
+        applied[0]=applied[1]=-1;
+        nextAdcUs=0;
+        if (attached && !halting) timer->setTimeoutMS(1);
+    }
+    return kIOReturnSuccess;
+}
+
+IOReturn PianoThermal::setPowerState(unsigned long state,IOService *) {
+    if (pmJoined && loop) loop->runAction(runPowerAction,this,reinterpret_cast<void *>(state));
+    return pianopower::kAckNow;
+}
+
+IOReturn PianoThermal::callPlatformFunction(const OSSymbol *functionName,bool waitForFunction,
+                                            void *param1,void *param2,void *param3,void *param4) {
+    if (functionName && functionName->isEqualTo("piano-thermal-profile")) {
+        const uintptr_t mode=uintptr_t(param1);
+        if (mode>1) return kIOReturnBadArgument;
+        const uint32_t prev=__atomic_exchange_n(&thermalProfile,uint32_t(mode),__ATOMIC_ACQ_REL);
+        if (prev!=uint32_t(mode)) {
+            setProperty("thermal-profile",mode?"saver":"auto");
+            if (wakePollCall) thread_call_enter(wakePollCall);
+        }
+        return kIOReturnSuccess;
+    }
+    return IOService::callPlatformFunction(functionName,waitForFunction,param1,param2,param3,param4);
 }
 
 void PianoThermal::cleanup() {
@@ -378,6 +491,11 @@ void PianoThermal::cleanup() {
         timer->cancelTimeout();
         loop->removeEventSource(timer);
         attached=false;
+    }
+    if (wakePollCall) {
+        thread_call_cancel_wait(wakePollCall);
+        thread_call_free(wakePollCall);
+        wakePollCall=nullptr;
     }
     if (shutdownCall) {
         thread_call_cancel_wait(shutdownCall);
@@ -400,8 +518,9 @@ bool PianoThermal::start(IOService *provider) {
     loop=IOWorkLoop::workLoop();
     timer=IOTimerEventSource::timerEventSource(this,tick);
     shutdownCall=thread_call_allocate(halt,nullptr);
+    wakePollCall=thread_call_allocate_with_options(wakePoll,this,THREAD_CALL_PRIORITY_KERNEL,THREAD_CALL_OPTIONS_ONCE);
     attached=loop && timer && loop->addEventSource(timer)==kIOReturnSuccess;
-    if (!attached || !shutdownCall) { cleanup(); return false; }
+    if (!attached || !shutdownCall || !wakePollCall) { cleanup(); return false; }
     for (auto *oid:controls) sysctl_register_oid(oid);
     initScmi();
     if (domains[0].count || domains[1].count) {
@@ -415,14 +534,18 @@ bool PianoThermal::start(IOService *provider) {
         taskDemand=true;
     }
     setProperty("task-demand",taskDemand);
+    setProperty("thermal-profile",__atomic_load_n(&thermalProfile,__ATOMIC_ACQUIRE)?"saver":"auto");
     applyClassPolicy();
     initAdc();
     IOLog("PianoThermal: XO conversion %s\n",adcReady?"available":"unavailable");
+    displayFollow.start(displayChanged,this);
+    pmJoined=pianopower::join(this)==kIOReturnSuccess;
     timer->setTimeoutMS(1);
     registerService();
     return true;
 }
 void PianoThermal::stop(IOService *provider) {
+    if (pmJoined) { PMstop(); pmJoined=false; }
     if (attached) {
         timer->cancelTimeout();
         loop->removeEventSource(timer);

@@ -193,4 +193,22 @@ struct ChargePolicy {
             issue(b,PauseCharge,0,i,now);
     }
 };
+
+inline uint64_t batteryRefreshMs(bool dark, bool unplugged, bool quietPolicy) {
+    return (dark && unplugged && quietPolicy) ? 30000u : 5000u;
+}
+inline uint64_t contractRefreshMs(bool dark, bool unplugged, bool quietPolicy) {
+    // Keep UCSI connector status inside PIANO_CONTRACT_FRESH_MS (15000 ms) for PianoUsbHost.
+    return (dark && unplugged && quietPolicy) ? 10000u : 5000u;
+}
+inline unsigned workerWaitMs(bool ready, bool busy, uint64_t now, uint64_t activeDeadline,
+                             uint64_t refresh, uint64_t contractRefresh) {
+    if (!ready) return 1000u;
+    if (busy) return 50u;
+    uint64_t next = refresh < contractRefresh ? refresh : contractRefresh;
+    if (activeDeadline && activeDeadline < next) next = activeDeadline;
+    if (next <= now) return 50u;
+    const uint64_t delta = next - now;
+    return delta < 50u ? 50u : delta > 30000u ? 30000u : unsigned(delta);
+}
 }

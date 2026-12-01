@@ -110,5 +110,15 @@ int main() {
       t.tick();t.ack(PBM_OP_USB_SET,5,1500000);t.input(1500000);t.tick();assert(!t.p.ownsInput); }
     UsbcPanState pan={1,0,0,0};uint8_t wire[32]={};assert(usbc_pan_next(&pan,wire)==24);
     pbat_put32(wire,USBC_PAN_OWNER);pbat_put32(wire+4,2);pbat_put32(wire+8,0x16);assert(usbc_pan_receive(&pan,wire,32)==UsbcPanNotified);
-    puts("PASS: fixed-PD ACK/readback, contract limits, rollback, transport ownership, SDP and 80/75 control");
+    assert(batteryRefreshMs(false,true,true)==5000 && batteryRefreshMs(true,false,true)==5000);
+    assert(batteryRefreshMs(true,true,false)==5000 && batteryRefreshMs(true,true,true)==30000);
+    assert(contractRefreshMs(false,true,true)==5000 && contractRefreshMs(true,false,true)==5000);
+    assert(contractRefreshMs(true,true,false)==5000 && contractRefreshMs(true,true,true)==10000);
+    assert(workerWaitMs(false,false,1000,0,31000,11000)==1000);
+    assert(workerWaitMs(true,true,1000,0,31000,11000)==50);
+    assert(workerWaitMs(true,false,1000,0,31000,11000)==10000);
+    assert(workerWaitMs(true,false,1000,1500,31000,11000)==500);
+    assert(workerWaitMs(true,false,1000,1010,31000,11000)==50);
+    assert(workerWaitMs(true,false,1000,0,60000,50000)==30000);
+    puts("PASS: fixed-PD ACK/readback, contract limits, rollback, transport ownership, SDP, 80/75 control and idle wait");
 }

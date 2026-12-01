@@ -88,20 +88,20 @@ Ubuntu 与 Android 通过已有的 `erhai-switch` 切换时，需要同步更新
 
 | 子系统 | 实现 |
 | --- | --- |
-| CPU 与内存 | 八个 CPU 核心启用；按目标内存图接管可用内存，16 GB 机型约 14.8 GiB。内存图在构建前从本机读出。PianoThermal 按负载调频，保留温度保护 |
-| 系统根卷 | 从内部 UFS 读取 macOS 系统 |
-| 显示与图形 | Adreno 830 GPU 渲染（Turnip），原生 DPU 零拷贝翻转与中性色彩矩阵（PCC）；面板扫描实测约 119.876 Hz（不代表应用帧率） |
+| CPU 与内存 | 八个 CPU 核心启用；按目标内存图接管可用内存，16 GB 机型约 14.8 GiB。内存图在构建前从本机读出。PianoThermal 按负载调频、缓存 SCMI 档位，支持低电量模式与熄屏频率上限、睡眠降频停表，并保留温度保护 |
+| 系统根卷 | 从内部 UFS 读取 macOS 系统；启用 UFSHCI 硬件自动休眠（`native-ufs-ahit=15`）与读轮询小睡（`native-ufs-nap=25`） |
+| 显示与图形 | Adreno 830 GPU 渲染（Turnip），运行时空闲自动进入 Slumber（`piano-gpu-idle=2`），原生 DPU 零拷贝翻转与中性色彩矩阵（PCC）；面板扫描实测约 119.876 Hz（不代表应用帧率） |
 | 应用 | arm64 命令行程序与 AppKit 图形窗口，包括 ad-hoc 签名应用；支持原版 CotEditor 键盘编辑与保存 |
 | 触屏 | 控制器初始化、固件通信、HID 输入驱动接入、SPI 延迟保持与睡眠停机/唤醒固件校验 |
 | 主动笔 | HID 笔输入、压感、倾斜与扫描开关 |
-| 键盘盖 | 键盘、媒体键、Caps 状态同步、睡眠停机与开盖状态下的磁吸接入唤醒锁存（`gpio96`）；每次控制会话打开盖子 MCU 的触控板开关；手势在驱动里识别（`drivers/board/erhai/keyboard/TrackpadGestures.h`） |
+| 键盘盖 | 键盘、媒体键、Caps 状态同步、未吸合状态低频退避检测、睡眠停机与开盖状态下的磁吸接入唤醒锁存（`gpio96`）；每次控制会话打开盖子 MCU 的触控板开关；手势在驱动里识别（`drivers/board/erhai/keyboard/TrackpadGestures.h`） |
 | Wi‑Fi | PianoWifi、WCN7860 固件、supplicant、桌面开关和 CoreWLAN 入网程序；5 GHz WPA2、系统接口关联、DHCP、DNS 与 HTTPS 访问 |
 | 蓝牙 | WCN7860 固件从原厂 `bluetooth_a` 分区加载，HCI 传输与 BLE 扫描接入 |
-| 声音 | 系统原生音频输出、六路 AW88261 功放；ADSP 固件从原厂 `modem_a` 分区只读加载；WCD9390 双麦 48 kHz 双声道录音 |
-| 电池与充电 | 系统电量、电源接入与净充放电状态；标准 PD 固定 9 V 充电、合同电流限制、睡眠前 5 V 归还与唤醒重同步 |
+| 声音 | 系统原生音频输出、六路 AW88261 功放；ADSP 固件从原厂 `modem_a` 分区只读加载；WCD9390 双麦 48 kHz 双声道录音；空闲释放 LPASS 时钟并在系统睡眠前关断功放与音频流 |
+| 电池与充电 | 系统电量、电源接入与净充放电状态；标准 PD 固定 9 V 充电、合同电流限制、熄屏离电长周期轮询、睡眠前 5 V 归还与唤醒重同步 |
 | 背光与自动亮度 | 系统亮度调节、两颗 KTZ8868 双背光同步、环境光传感器自动亮度、显示熄屏/唤醒与系统睡眠强制关背光 |
 | 自动旋屏 | 加速度计四方向自动旋转与触控坐标同步映射 |
-| 睡眠与唤醒 | 簇级 `cl5`（`piano-sleep-state=2`，200 ms 轮询）`s2idle` 深度待机，支持电源键、PM8550 GPIO6 音量减键、霍尔开盖、磁吸键盘接入、USB-C 插拔与定时器唤醒，支持 UFS/GPU 睡眠取消保护（`piano-sleep-cancel=1`）、熄屏 GPU Slumber（`piano-screenoff=2`）与可选 `ss3` LLCC 岛深睡（`boards/erhai/board.toml` 中 `llcc_island = true`），唤醒后 Wi‑Fi 自动重连 |
+| 睡眠与唤醒 | `ss3` CPU 子系统级（`piano-cpuidle=3`、`piano-sleep-state=3`，250 ms 轮询）`s2idle` 深度待机，通过 PianoA830 预留并实时校验 `LLCC ISLAND1`（`piano-llcc-island=1 piano-llcc-island-live=1`，未就绪自动回退簇级 `cl5`），支持电源键、PM8550 GPIO6 音量减键、霍尔开盖、磁吸键盘接入、USB-C 插拔与定时器唤醒，支持 UFS/GPU 睡眠取消保护（`piano-sleep-cancel=1`）与熄屏 GPU Slumber（`piano-screenoff=2`），唤醒后 Wi‑Fi 自动重连 |
 | USB-C | Type-C UCSI 角色感知与 xHCI 主机控制器借还切换。设备模式下的开发配置提供实时内核日志、用户态串口、键鼠输入及 CDC-NCM 文件传输 |
 | 视频解码 | Iris VPU 3.5 驱动和 VideoToolbox 接入已有；默认不接管 VideoToolbox（`piano-video-vt=0`），1080p H.264/HEVC 播放还有问题 |
 | 外接显示器 | 已接入 USB-C 端口状态；尚无实际 DP 链路训练和外屏输出 |

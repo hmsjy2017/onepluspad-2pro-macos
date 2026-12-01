@@ -167,4 +167,10 @@ struct PointerState {
         return send;
     }
 };
+// Once detach is confirmed (GPIO96 high across debounce), relax unpowered polling from 20 ms (50 Hz)
+// to 250 ms (4 Hz, hall open/unknown) or 500 ms (2 Hz, hall closed); snap back to 20/50 ms on any low sample.
+inline unsigned unpoweredPollMs(bool low, bool recheck, unsigned highs, int hallOpen) {
+    if (low || recheck || highs < 3u) return recheck ? 50u : 20u;
+    return hallOpen == 0 ? 500u : 250u;
+}
 }

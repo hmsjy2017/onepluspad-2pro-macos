@@ -8,6 +8,7 @@
 #include "PortEvents.h"
 #include "UsbcPan.h"
 #include "ChargePolicy.h"
+#include "PianoDisplayFollow.h"
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSDictionary.h>
 #include <pexpert/pexpert.h>
@@ -36,7 +37,8 @@ static Runtime runtime;
 static bool portEvents;
 static unsigned chargeLimit;
 static bool pdStop;
-static volatile uint32_t sleepWant, sleepParked, parkForce, wokeFromSleep;
+static volatile uint32_t sleepWant, sleepParked, parkForce, wokeFromSleep, displayWoke;
+static pianodisplay::Follow displayFollow;
 static IOLock *snapshotLock;
 static PianoUsbcObservation observation;
 static uint32_t observationGeneration;
@@ -275,17 +277,22 @@ static void pump(uint64_t now, bool suspending) {
         if (now < s.deadline) return;
         s.awaitingSubscription = false;
     }
+    const bool dark = displayFollow.dark();
+    const bool unplugged = !c.connected && pagani_bm_has(&b, PbmUsbOnline) && !b.value[PbmUsbOnline];
+    const bool quietPolicy = s.policy.stage == ChargePolicy::Idle && s.policy.pending == ChargePolicy::None &&
+        !s.policy.ownsVoltage && !s.policy.ownsInput && !s.policy.ownsCharge;
     if (!suspending && (now >= s.refresh || !pagani_bm_has(&b, PbmDesign) || !pagani_bm_has(&b, PbmFull))) {
         bool slow = now >= s.slowRefresh || !pagani_bm_has(&b, PbmDesign) || !pagani_bm_has(&b, PbmFull);
         pagani_bm_refresh(&b, slow);
-        s.refresh = now + 5000;
+        s.refresh = now + batteryRefreshMs(dark, unplugged, quietPolicy);
         if (slow) s.slowRefresh = now + 60000;
     } else if (suspending && (s.policy.ownsVoltage || s.policy.ownsInput) && now >= s.refresh) {
         pagani_bm_refresh(&b, false);
         s.refresh = now + 100;
     }
     if ((!suspending || s.policy.ownsVoltage) && now >= s.contractRefresh) {
-        piano_contract_refresh(&c); s.contractRefresh = now + (suspending ? 100 : 5000);
+        piano_contract_refresh(&c);
+        s.contractRefresh = now + (suspending ? 100 : contractRefreshMs(dark, unplugged, quietPolicy));
     }
     if (now >= s.deadline) {
         if (s.readingPdos) s.readingPdos = false;
@@ -361,6 +368,13 @@ static void pump(uint64_t now, bool suspending) {
     }
 }
 
+static void displayChanged(void *, int state) {
+    if (state == pianodisplay::kOn) {
+        __atomic_store_n(&displayWoke, 1u, __ATOMIC_RELEASE);
+        kickWorker();
+    }
+}
+
 static void worker(void *, wait_result_t) {
     IOLockLock(runtime.lock);
     while (!runtime.registered) IOLockSleep(runtime.lock, &runtime.registered, THREAD_UNINT);
@@ -407,6 +421,10 @@ static void worker(void *, wait_result_t) {
             session.slowRefresh = 0;
             session.contractRefresh = 0;
         }
+        if (__atomic_exchange_n(&displayWoke, 0u, __ATOMIC_ACQUIRE)) {
+            session.refresh = 0;
+            session.contractRefresh = 0;
+        }
         const bool suspending = __atomic_load_n(&sleepWant, __ATOMIC_ACQUIRE) != 0;
         uint64_t now = uptimeMs();
         if (ready && !(suspending && __atomic_load_n(&sleepParked, __ATOMIC_ACQUIRE))) pump(now, suspending);
@@ -428,8 +446,13 @@ static void worker(void *, wait_result_t) {
             }
         } else if (!runtime.count && !runtime.wake) {
             uint64_t deadline;
-            unsigned delay = !ready ? 1000 : (suspending || session.contract.stage != PianoContractIdle) ? 50 : 1000;
-            uint64_t sleepStart = uptimeMs();
+            const bool busy = suspending || session.contract.stage != PianoContractIdle ||
+                session.battery.queued != 0 || (portEvents && (session.port.pending || session.port.in_flight));
+            const uint64_t activeDeadline = (session.awaitingSubscription || session.readingPdos ||
+                pagani_bm_busy(&session.battery)) ? session.deadline : 0;
+            const uint64_t sleepStart = uptimeMs();
+            const unsigned delay = workerWaitMs(ready, busy, sleepStart, activeDeadline,
+                                                session.refresh, session.contractRefresh);
             clock_interval_to_deadline(delay, kMillisecondScale, &deadline);
             IOLockSleepDeadline(runtime.lock, &runtime.wake, deadline, THREAD_UNINT);
             uint64_t wokeAt = uptimeMs();
@@ -482,6 +505,7 @@ static bool start(IOService *service) {
     IOLockUnlock(runtime.lock);
     if (!ch) return false;
     __atomic_store_n(&snapshotLock, runtime.lock, __ATOMIC_RELEASE);
+    displayFollow.start(displayChanged, nullptr);
     static IOPMPowerState states[2] = {
         {kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
         {kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMDeviceUsable, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0},

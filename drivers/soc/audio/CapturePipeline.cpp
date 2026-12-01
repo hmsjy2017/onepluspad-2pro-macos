@@ -25,7 +25,7 @@ ArSeq clocks, graph;
 ArPump pump;
 uint64_t deadline, lastStats;
 uint32_t epoch, openedEpoch, tokenBase;
-bool want, attempted, dspLost, disabled, streaming, clocksHeld;
+bool want, suspended, attempted, dspLost, disabled, streaming, clocksHeld;
 int16_t fifo[fifoFrames][channels];
 unsigned wr, rd, frames, level=100, starts, stops, dropped, prmReleased;
 bool mute;
@@ -81,7 +81,7 @@ void closeClocks() {
 }
 bool stillWanted() {
     IOLockLock(lock);
-    bool keep=want && epoch==openedEpoch;
+    bool keep=!suspended && want && epoch==openedEpoch;
     IOLockUnlock(lock);
     return keep && !disabled;
 }
@@ -126,7 +126,7 @@ void copyPeriod(const ArAnswer &answer) {
     void *src=pcmAt(offset);
     dmaInvalidate(src,answer.data_bytes);
     IOLockLock(lock);
-    if(want && epoch==openedEpoch) {
+    if(!suspended && want && epoch==openedEpoch) {
         unsigned discard=n>(fifoFrames-frames)?n-(fifoFrames-frames):0;
         if(discard) { rd=(rd+discard)%fifoFrames; frames-=discard; dropped+=discard; }
         unsigned first=n<fifoFrames-wr?n:fifoFrames-wr;
@@ -195,8 +195,13 @@ void requestLocked(bool input) {
     if(want==input) return;
     want=input; ++epoch; frames=wr=rd=0;
 }
+void suspendLocked(bool s) {
+    if(suspended==s) return;
+    suspended=s; ++epoch; frames=wr=rd=0;
+    if(!s && want) attempted=false;
+}
 unsigned popLocked(int16_t *dst,unsigned count) {
-    if(!want) return 0;
+    if(!want || suspended) return 0;
     unsigned n=count<frames?count:frames;
     if(!n) return 0;
     unsigned first=n<fifoFrames-rd?n:fifoFrames-rd;
@@ -211,7 +216,7 @@ void controlLocked(int gain,int muted) {
     if(gain>=0) level=gain>100?100:gain;
     if(muted>=0) mute=muted!=0;
 }
-bool needsStartLocked() { return want && (!attempted || openedEpoch!=epoch); }
+bool needsStartLocked() { return !suspended && want && (!attempted || openedEpoch!=epoch); }
 bool active() { return phase!=Idle; }
 bool commandPending() {
     return ((phase==ClockUp || phase==ClockDown) && clocks.state==ArSeqWaiting) ||

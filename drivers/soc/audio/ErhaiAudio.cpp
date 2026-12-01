@@ -24,7 +24,7 @@ struct Message { uint8_t bytes[GPR_MAX_PACKET]; unsigned size; };
 Message queue[queueSize];
 unsigned producer, consumer, queued, wr, rd, frames, volume=100;
 int16_t fifo[fifoFrames][2];
-bool up, lost, wakeup, requested, mute, available, inputAvailable, servicePublished;
+bool up, lost, wakeup, requested, suspended, sleepParked, workerExited, mute, available, inputAvailable, servicePublished;
 // This predicate is shared with a free worker function, not IOService's PM state.
 bool gChannelRegistrationComplete;
 ArSpeakerPlan plan;
@@ -64,7 +64,7 @@ void running(void *,int out,int input) {
 }
 unsigned play(void *,const int16_t *in,unsigned count) {
     IOLockLock(lock);
-    unsigned n=requested && available ? (count<fifoFrames-frames?count:fifoFrames-frames) : 0;
+    unsigned n=requested && !suspended && available ? (count<fifoFrames-frames?count:fifoFrames-frames) : 0;
     unsigned first=n<fifoFrames-wr?n:fifoFrames-wr;
     if(first) memcpy(fifo[wr],in,4*first);
     if(n>first) memcpy(fifo,in+first*2,4*(n-first));
@@ -249,9 +249,9 @@ void worker(void *,wait_result_t) {
     uint64_t dspCheck=0;
     for(;;) {
         Message m;
-        bool has,link,error,output;
+        bool has,link,error,output,suspending;
         IOLockLock(lock);
-        has=queued; link=up; error=lost; output=requested;
+        has=queued; link=up; error=lost; suspending=suspended; output=requested && !suspending;
         if(has) { m=queue[consumer]; consumer=(consumer+1)%queueSize; --queued; }
         IOLockUnlock(lock);
         if(error && !dspFailed) {
@@ -262,7 +262,7 @@ void worker(void *,wait_result_t) {
         }
         if(has) packet(m);
         const uint64_t now=nowMs();
-        if(!dspFailed && link && now>=dspCheck) {
+        if(!dspFailed && link && (!suspending || started || erhaicapture::active()) && now>=dspCheck) {
             PianoAdspHealth health={};
             if(!dspCheck) {
                 service->setProperty("PlaybackStartupPhase","checking ADSP health");
@@ -277,7 +277,7 @@ void worker(void *,wait_result_t) {
                 erhaicapture::disconnect(true);
             }
         }
-        if(!dspFailed && link && probe.state!=SpfReady && now>=probeDeadline) {
+        if(!dspFailed && !suspending && link && probe.state!=SpfReady && now>=probeDeadline) {
             if(probe.state==SpfWaiting) gpr_spf_timeout(&probe);
             uint8_t message[GPR_HEADER_BYTES];
             unsigned bytes=gpr_spf_next(&probe,message);
@@ -301,7 +301,7 @@ void worker(void *,wait_result_t) {
                       probe.queries,probe.answers,probe.errors,probe.timeouts,probe.ignored,probe.last_status);
             }
         }
-        if(!dspFailed && !speakerChecked && probe.state==SpfReady) {
+        if(!dspFailed && !suspending && !speakerChecked && probe.state==SpfReady) {
             if(captureResources) service->setProperty("CaptureStartupPhase","idle");
             publishReady(false,captureResources);
             service->setProperty("PlaybackStartupPhase","probing amplifiers");
@@ -313,17 +313,27 @@ void worker(void *,wait_result_t) {
         }
         if(speakerReady && !speakerFailed && !dspFailed && output && !started) beginGraph();
         if(started) advance(now,output && !speakerFailed && !dspFailed,!erhaicapture::commandPending());
-        if(probe.state==SpfReady && (erhaicapture::active() || (!dspFailed && captureResources)))
+        if(probe.state==SpfReady && (erhaicapture::active() || (!dspFailed && !suspending && captureResources)))
             erhaicapture::advance(now,!started || seq.state!=ArSeqWaiting);
         if(speakerChecked || dspFailed) publishReady(speakerReady && !speakerFailed && !dspFailed,
                                                      captureResources && erhaicapture::usable() && !dspFailed);
-        if(dspFailed && !started && !erhaicapture::active()) return;
+        if(dspFailed && !started && !erhaicapture::active()) {
+            IOLockLock(lock);
+            workerExited=true; sleepParked=true;
+            IOLockWakeup(lock,&sleepParked,true);
+            IOLockUnlock(lock);
+            return;
+        }
         IOLockLock(lock);
         // Run a pending new open after its previous graph has finished unwinding.
-        bool needStart=(available && requested && !started) ||
-                       (inputAvailable && !erhaicapture::active() && erhaicapture::needsStartLocked());
+        bool needStart=!suspended && ((available && requested && !started) ||
+                       (inputAvailable && !erhaicapture::active() && erhaicapture::needsStartLocked()));
+        if(suspended && !started && !erhaicapture::active() && !queued) {
+            sleepParked=true;
+            IOLockWakeup(lock,&sleepParked,true);
+        }
         if(!wakeup && !queued && !needStart) {
-            if(started || erhaicapture::active() || (link && !speakerChecked)) {
+            if(started || erhaicapture::active() || (!suspended && link && !speakerChecked)) {
                 const unsigned waitMs=(started||erhaicapture::active())?10:100;
                 const uint64_t sleepStart=nowMs();
                 uint64_t deadline;
@@ -351,7 +361,37 @@ extern "C" const PianoPcmTransport *piano_pcm_dsp() {
 }
 class ErhaiAudio : public IOService {
     OSDeclareDefaultStructors(ErhaiAudio);
+    bool pmJoined=false;
 public:
+    void stop(IOService *provider) override {
+        if(pmJoined) { PMstop(); pmJoined=false; }
+        IOService::stop(provider);
+    }
+    IOReturn setPowerState(unsigned long state,IOService *) override {
+        if(!pmJoined || !lock) return pianopower::kAckNow;
+        IOLockLock(lock);
+        if(state==pianopower::kOff) {
+            if(!suspended) {
+                suspended=true;
+                sleepParked=false;
+                wr=rd=frames=0;
+                erhaicapture::suspendLocked(true);
+                wake();
+            }
+            uint64_t deadline=0;
+            clock_interval_to_deadline(1500,kMillisecondScale,&deadline);
+            while(suspended && !sleepParked && !workerExited) {
+                if(IOLockSleepDeadline(lock,&sleepParked,deadline,THREAD_UNINT)==THREAD_TIMED_OUT) break;
+            }
+        } else if(suspended) {
+            suspended=false;
+            sleepParked=false;
+            erhaicapture::suspendLocked(false);
+            wake();
+        }
+        IOLockUnlock(lock);
+        return pianopower::kAckNow;
+    }
     bool start(IOService *provider) override {
         if(!IOService::start(provider)||service) return false;
         lock=IOLockAlloc(); if(!lock) return false;
@@ -374,6 +414,7 @@ public:
         IOLockWakeup(lock,&gChannelRegistrationComplete,true);
         IOLockUnlock(lock);
         if(!registered) return false;
+        pmJoined=pianopower::join(this)==kIOReturnSuccess;
         return true;
     }
 };

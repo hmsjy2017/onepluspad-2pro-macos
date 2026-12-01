@@ -426,7 +426,18 @@ def extra_driver(name):
 
 def thermal_driver():
     thermal = DRIVERS / 'soc/thermal'
-    compile_driver('PianoThermal', [thermal / 'PianoThermal.cpp'], descriptor=thermal / 'PianoThermal.json')
+    cfg = tomllib.loads((PROJECT / 'boards/erhai/board.toml').read_text())['thermal']
+    saver = cfg['saver_cap_khz']
+    if len(saver) != 2 or any(k <= 0 for k in saver) or cfg['dark_poll_ms'] < 100:
+        raise ValueError('Invalid [thermal] power parameters in board.toml')
+    (INCLUDE / 'ErhaiThermalParams.h').write_text(
+        '// SPDX-License-Identifier: BSD-2-Clause-Patent\n'
+        '#pragma once\n'
+        f'#define ERHAI_THERMAL_SAVER_CAP0_KHZ {saver[0]}u\n'
+        f'#define ERHAI_THERMAL_SAVER_CAP1_KHZ {saver[1]}u\n'
+        f'#define ERHAI_THERMAL_DARK_POLL_MS {cfg["dark_poll_ms"]}u\n')
+    compile_driver('PianoThermal', [thermal / 'PianoThermal.cpp'],
+                   [INCLUDE, PACKAGE / 'include'], descriptor=thermal / 'PianoThermal.json')
 
 
 def main():

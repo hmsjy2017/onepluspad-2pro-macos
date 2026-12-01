@@ -619,7 +619,6 @@ void worker(void *,wait_result_t) {
                 session.owner->setProperty("UnpoweredDetectLow",low?kOSBooleanTrue:kOSBooleanFalse);
                 lastSense=low;senseKnown=true;
             }
-            nextSample=now+(recheck?50:20);
             if(low){highs=0;if(lows<12)++lows;}
             else {
                 lows=0;if(highs<20)++highs;
@@ -632,6 +631,7 @@ void worker(void *,wait_result_t) {
                     }
                 }
             }
+            nextSample=now+erhaiwire::unpoweredPollMs(low,recheck,highs,hall);
             if(lows>=(recheck?12u:6u)){
                 ++session.powerCycles;phase("configuring SE0");
                 if(!erhaiuart::start(session.owner)){erhaiuart::stop();phase("UART setup failed");counts();return;}

@@ -50,7 +50,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | ✅ | Wi‑Fi | Connects to 5 GHz WPA2 networks from the system Wi‑Fi menu |
 | ✅ | Audio | Playback on six speakers; recording on the two built-in microphones, 48 kHz stereo |
 | ✅ | Battery and charging | Battery level; 9 V fast charging from USB PD chargers. A computer's USB port supplies too little power, so the battery still drains |
-| ✅ | Sleep and wake | Wake by power key, volume-down key, opening or attaching the keyboard cover, USB-C plug/unplug or timer; Wi‑Fi reconnects after wake; closing the cover turns the screen off; cluster-level `cl5` deep `s2idle` standby, driver IOPM quiescing and opt-in `ss3` LLCC island sleep are wired up (pending on-device power and wake verification) |
+| ✅ | Sleep and wake | Wake by power key, volume-down key, opening or attaching the keyboard cover, USB-C plug/unplug or timer; Wi‑Fi reconnects after wake; closing the cover turns the screen off; `ss3` CPU-subsystem deep `s2idle` standby (live-checked `LLCC ISLAND1`, falling back to cluster `cl5` if unreserved), full driver IOPM quiescing and runtime idle power saving are wired up (pending on-device power and wake verification) |
 | ✅ | Thermal protection | Reads hardware temperatures and throttles automatically when overheating |
 | 🟡 | Camera | Photos with front and rear cameras through the ErhaiCamera app (fixed focus); video recording is not yet supported and other apps cannot access the cameras |
 | ✅ | Flashlight | Run `piano-torch on` or `piano-torch off` in Terminal |
@@ -58,7 +58,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | 🟡 | Bluetooth | Scans for nearby devices; pairing keyboards, mice and headphones is not yet supported |
 | 🟡 | Video playback | Hardware decoding is off by default; the CPU decodes in software, which plays normally at higher power consumption |
 | ❌ | External displays | Video output is not yet supported |
-| 🟡 | Stock 67 W fast charging, deep standby | Deep standby (`cl5` cluster retention, full wake sources, driver sleep quiescing and opt-in `ss3` LLCC island sleep) is wired up, pending on-device power measurement; stock 67 W fast charging remains in development |
+| 🟡 | Stock 67 W fast charging, deep standby | Deep standby (`ss3` CPU-subsystem sleep with `LLCC ISLAND1` retention, full wake sources, driver sleep quiescing, plus runtime GPU slumber, UFS auto-hibernate and dark-screen / Low Power Mode throttling) is wired up, pending on-device power measurement; stock 67 W fast charging remains in development |
 | ❌ | Apple Account, iCloud, App Store, online system updates, FileVault | They depend on a Mac's security chip, which this device lacks |
 | ❌ | x86 apps | Only arm64 apps are supported |
 

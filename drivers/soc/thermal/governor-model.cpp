@@ -293,6 +293,36 @@ int main()
     check(r.task.topFraction[1] <= 0.1, "task demand: does not add the two threads into a saturated domain");
     check(r.task.backlogMcycles <= 2 * 2 * 4.32, "task demand: both threads keep up with their work");
   }
+  {
+    printf("\npower-saver ceilings, dark poll relaxation, and SCMI readback caching\n");
+    scmi::Domain dom[2]{};
+    for (unsigned d = 0; d < 2; ++d) {
+      dom[d].count = 16;
+      for (unsigned i = 0; i < 16; ++i) dom[d].levels[i].khz = kTable[d][i];
+    }
+    check(governor::effectiveCapKhz(0, 1785600, false, false) == 0, "lit balanced mode leaves domain uncapped");
+    check(governor::effectiveCapKhz(0, 1785600, true, false) == 1785600, "Power Saver caps domain 0 at 1785.6 MHz");
+    check(governor::effectiveCapKhz(0, 1958400, false, true) == 1958400, "display-off idle caps domain 1 at 1958.4 MHz");
+    check(governor::effectiveCapKhz(1363200, 1785600, true, true) == 1363200, "stricter manual sysctl cap wins over Power Saver");
+    check(governor::effectiveCapKhz(3072000, 1785600, true, false) == 1785600, "Power Saver wins over higher manual sysctl cap");
+    // Saturated demand under Power Saver ceiling stays at 1785.6 MHz (index 7) / 1958.4 MHz (index 4).
+    check(governor::selectTargetLevel(dom[0], 2, 10, 0, 15, 1000, 1785600, 0) == 7,
+          "domain 0 saturated demand clamped to 1785.6 MHz under Power Saver");
+    check(governor::selectTargetLevel(dom[1], 2, 10, 0, 15, 1000, 1958400, 0) == 4,
+          "domain 1 saturated demand clamped to 1958.4 MHz under Power Saver");
+    // Thermal pressure still steps down or drops to index 0 on top of ceilings.
+    check(governor::selectTargetLevel(dom[0], 2, 10, 0, 15, 1000, 1785600, 1) == 6,
+          "XO stage 1 steps one OPP below active ceiling");
+    check(governor::selectTargetLevel(dom[1], 2, 10, 0, 15, 1000, 1958400, 2) == 0,
+          "passive/critical pressure forces floor index 0");
+    // Poll interval stretches to 1000 ms only when dark and thermally clear.
+    check(governor::pollIntervalMs(100, 1000, false, false) == 100, "lit poll stays at 100 ms");
+    check(governor::pollIntervalMs(100, 1000, true, false) == 1000, "dark cool poll stretches to 1000 ms");
+    check(governor::pollIntervalMs(100, 1000, true, true) == 100, "dark hot poll stays at 100 ms");
+    // SCMI refresh skips redundant mailbox reads when cached.
+    check(governor::needsScmiRefresh(-1, 5) && governor::needsScmiRefresh(3, 60) && !governor::needsScmiRefresh(3, 61),
+          "SCMI levelGet runs only when uncached or on periodic verification tick");
+  }
   printf("\n%s\n", failures ? "FAILED" : "all checks passed");
   return failures != 0;
 }
