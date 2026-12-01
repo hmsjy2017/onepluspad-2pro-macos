@@ -98,7 +98,7 @@ Ubuntu 与 Android 通过已有的 `erhai-switch` 切换时，需要同步更新
 | Wi‑Fi | PianoWifi、WCN7860 固件、supplicant、桌面开关和 CoreWLAN 入网程序；5 GHz WPA2、系统接口关联、DHCP、DNS 与 HTTPS 访问 |
 | 蓝牙 | WCN7860 固件从原厂 `bluetooth_a` 分区加载，HCI 传输与 BLE 扫描接入 |
 | 声音 | 系统原生音频输出、六路 AW88261 功放；ADSP 固件从原厂 `modem_a` 分区只读加载；WCD9390 双麦 48 kHz 双声道录音 |
-| 电池与充电 | 系统电量、电源接入与净充放电状态；标准 PD 固定 9 V 充电、合同电流限制与回退 |
+| 电池与充电 | 系统电量、电源接入与净充放电状态（含 `AppleSmartBatteryPack`）；ADSP Buck-PPS（8.4 V）、标准 PD 固定 9 V、QC 2.0/3.0 9 V、5 V DCP AICL、电芯认证温区 FCC 解锁与回退，以及可选双路 SC8547A 2:1 直充泵控制（`erhai-pps-cp=1`，严格限制 VBUS < 10.0 V OVP） |
 | 背光与自动亮度 | 系统亮度调节、两颗 KTZ8868 双背光同步、环境光传感器自动亮度与显示熄屏/唤醒 |
 | 自动旋屏 | 加速度计四方向自动旋转与触控坐标同步映射 |
 | 睡眠与唤醒 | `s2idle` 系统睡眠，支持电源键、霍尔盖与定时器唤醒，唤醒后 Wi‑Fi 自动重连 |

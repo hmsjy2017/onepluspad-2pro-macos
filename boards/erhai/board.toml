@@ -232,8 +232,42 @@ speaker_mix = [
 battery_layout = "oplus"
 ## PM8550 HAL usb_icl[] maximum, qcom_battmgr.c at Linux 658c139d.
 fixed_pd_max_input_ua = 3000000
+## ADSP Buck-PPS and QC 9 V parameters from erhai_pps.c and qcom_battmgr.c (Linux 658c139d).
+## SC8547A sits directly on VBUS with VBUS_OVP = 10.0 V, so PPS APDOs stay in [6700, 9900] mV.
+pps_enabled = true
+pps_target_mv = 8400
+pps_start_mv = 5500
+pps_apdo_min_mv = 6700
+pps_apdo_max_mv = 9900
+pps_start_ma = 1000
+pps_cable_safe_ma = 3000
+pps_max_ma = 5000
+qc_enabled = true
+qc_target_mv = 9000
+dcp_5v_input_ua = 2000000
+vbat_min_mv = 3300
+vbus_collapse_mv = 3800
+vbus_ovp_mv = 10000
+battery_pack = true
+## Dual SC8547A 2:1 direct-charge pump stays opt-in (erhai-pps-cp=1) until on-device BTB thermal verification.
+pps_cp_enabled = false
 glink_channel = "PMIC_RTR_ADSP_APPS"
 ucsi_connector = 1
+
+[power.sc8547a]
+## Linux sm8750-erhai.dts and sm8750.dtsi: master on i2c_hub_8 (0x009a0000), slave on i2c_hub_2 (0x00988000).
+tlmm = 0x0f100000
+address = 0x6f
+device_id = 0x67
+master_i2c_pins = [206, 207]
+slave_i2c_pins = [68, 69]
+irq_gpio = 163
+vbat_ovp_uv = 4850000
+vac_ovp_uv = 12000000
+vbus_ovp_uv = 10000000
+ibus_ocp_ua = 4500000
+btb_vadc_channels = [0x74c, 0x747]
+btb_hot_mc = 58000
 
 [display.backlight]
 # Erhai DT: i2c_hub_0 and i2c11, both with the primary and secondary lamps at 0x11.

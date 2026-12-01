@@ -98,7 +98,7 @@ Storage write rule: code that can write internal storage accepts only partitions
 | Wi‑Fi | PianoWifi, WCN7860 firmware, supplicant, desktop toggle and CoreWLAN join program; 5 GHz WPA2, association through the system interface, DHCP, DNS and HTTPS access |
 | Bluetooth | WCN7860 firmware loaded from the stock `bluetooth_a` partition, HCI transport and BLE scan integration |
 | Sound | Native system audio output, six AW88261 amplifiers; ADSP firmware loaded read-only from the stock `modem_a` partition; WCD9390 dual microphones with 48 kHz stereo recording |
-| Battery and charging | System battery level, external power connection and net charging/discharging state; standard PD fixed 9 V charging, contract current limits and fallback |
+| Battery and charging | System battery level, external power connection and net charging/discharging state (including `AppleSmartBatteryPack`); ADSP Buck-PPS (8.4 V), standard PD fixed 9 V, QC 2.0/3.0 9 V, 5 V DCP AICL, authenticated 1S cell-envelope FCC unlock and fallback, plus opt-in dual SC8547A 2:1 direct-charge pump control (`erhai-pps-cp=1`, bounded strictly below 10.0 V VBUS_OVP) |
 | Backlight and auto-brightness | System brightness control, synchronized dual backlights (two KTZ8868), ambient-light automatic brightness and display off/on |
 | Auto-rotation | Accelerometer-driven four-edge screen rotation with synchronized touch coordinate mapping |
 | Sleep and wake | `s2idle` system sleep with power-key, hall-lid and timer wake, plus automatic Wi‑Fi rejoin |

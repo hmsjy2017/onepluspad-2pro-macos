@@ -49,7 +49,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | ✅ | USB-C peripherals | USB keyboards, mice and other peripherals |
 | ✅ | Wi‑Fi | Connects to 5 GHz WPA2 networks from the system Wi‑Fi menu |
 | ✅ | Audio | Playback on six speakers; recording on the two built-in microphones, 48 kHz stereo |
-| ✅ | Battery and charging | Battery level; 9 V fast charging from USB PD chargers. A computer's USB port supplies too little power, so the battery still drains |
+| ✅ | Battery and charging | Battery level; USB PD 9 V, PD PPS (8.4 V, up to ~25–27 W) and QC 9 V fast charging with temperature-aware cell FCC unlock when pack authentication passes (pending on-device verification). A computer's USB port supplies too little power, so the battery still drains |
 | ✅ | Sleep and wake | Wake by power key, opening the keyboard cover or timer; Wi‑Fi reconnects after wake; closing the cover turns the screen off |
 | ✅ | Thermal protection | Reads hardware temperatures and throttles automatically when overheating |
 | 🟡 | Camera | Photos with front and rear cameras through the ErhaiCamera app (fixed focus); video recording is not yet supported and other apps cannot access the cameras |
@@ -58,11 +58,11 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | 🟡 | Bluetooth | Scans for nearby devices; pairing keyboards, mice and headphones is not yet supported |
 | 🟡 | Video playback | Hardware decoding is off by default; the CPU decodes in software, which plays normally at higher power consumption |
 | ❌ | External displays | Video output is not yet supported |
-| ❌ | Stock 67 W fast charging, deep standby | In development |
+| 🟡 | Dual charge-pump fast charging, deep standby | Dual SC8547A 2:1 PPS direct-charge control is wired up (`erhai-pps-cp=1` opt-in, pending connector thermal and on-device verification); proprietary 67 W SuperVOOC serial handshake and deep standby remain in development |
 | ❌ | Apple Account, iCloud, App Store, online system updates, FileVault | They depend on a Mac's security chip, which this device lacks |
 | ❌ | x86 apps | Only arm64 apps are supported |
 
-**Roadmap**: choosing the system at boot; stock 67 W fast charging and deep standby; external displays, Bluetooth pairing and stylus charging.
+**Roadmap**: choosing the system at boot; proprietary 67 W SuperVOOC serial fast charging and deep standby; external displays, Bluetooth pairing and stylus charging.
 
 ## Install
 

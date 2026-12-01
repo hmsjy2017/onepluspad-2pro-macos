@@ -412,7 +412,10 @@ Native peripheral and display integration:
   adapted sc1300cs.c/sc820cs.c register sequences with the original
   MediaTek gain encoding attribution retained in the source files. The gain
   encoding reference is oppo-source/android_kernel_oppo_mt6835
-  9c93b939b3198a82775bbe3fb74f6e647b533825 (GPL-2.0).
+  9c93b939b3198a82775bbe3fb74f6e647b533825 (GPL-2.0);
+  hardware register, ADSP property and 1S cell-envelope facts for
+  drivers/soc/power/{BatteryWire.h,CellEnvelope.h,ChargePolicy.h,Sc8547aPump.h}
+  from qcom_battmgr.c, erhai_pps.c, sc8547a.c and sm8750-erhai.dts.
 
 - CameraTables.h CSIPHY lane data: yzddmr6/linux-sm8750-piano,
   7f8d6bedde479a01f4a05d6d0581b43c7fd20a01, GPL-2.0-only,

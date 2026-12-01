@@ -808,7 +808,10 @@ def pack_boot(output, inputs, data, trust, persistent=False, esp=False, reset_af
                  f' piano-policy-lid={int(sleep_cfg["lid_enabled"])} piano-policy-lid-sleep-ac=1'
                  f' piano-sleep-hall-gpio={sleep_cfg["hall_gpio"]} piano-sleep-kbd-gpio={sleep_cfg["kbd_gpio"]}'
                  f' piano-gpu-suspend=1 piano-gpu-cohtest=1 native-ufs-suspend=1 piano-wifi-sleepoff=2 piano-bt=5')
+        power_cfg = board['power']
         args += ' piano-dpu=2 piano-dpu-flip=4 native-gop-display-flip=1 native-gop-display-flip-lossless=1 native-gop-display-120=1 piano-dpu-pcc=1 piano-dpu-ahb-vote=1 piano-dpu-clean-skip=1 native-gop-display-night-shift=1 native-gop-display-shot=1 erhai-port-events=1 piano-torch=2 piano-dp=1'
+        args += (f' erhai-pps={int(power_cfg["pps_enabled"])} erhai-qc={int(power_cfg["qc_enabled"])}'
+                 f' erhai-pps-cp={int(power_cfg["pps_cp_enabled"])} erhai-battery-pack={int(power_cfg["battery_pack"])}')
         # The hardware decoder stays out of VideoToolbox until its output is checked frame by frame against a
         # software reference on this tablet; `sysctl -w kern.piano_video_vt=1` enables it at run time.
         args += ' piano-video=6 piano-video-vt=0 piano-sensors=4'
