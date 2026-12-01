@@ -591,7 +591,11 @@ void worker(void *,wait_result_t) {
                 erhaiuart::stop();
                 powered=false;recheck=false;senseKnown=false;highs=lows=0;
             }
-            __atomic_store_n(&sleepDone,1u,__ATOMIC_RELEASE);
+            if(!__atomic_load_n(&sleepDone,__ATOMIC_ACQUIRE)){
+                erhaiuart::armWake(erhaiuart::hallOpen()>0);
+                lastHall=-1;
+                __atomic_store_n(&sleepDone,1u,__ATOMIC_RELEASE);
+            }
             erhaiuart::wait(seen,200);continue;
         }
         int hall=erhaiuart::hallOpen();
@@ -724,6 +728,7 @@ public:
             }
             IOLog("ErhaiKeyboard: sleep %s\n",ack?"parked":"timeout");
         } else {
+            erhaiuart::clearWake();
             __atomic_store_n(&sleepWant,0u,__ATOMIC_RELEASE);
             erhaiuart::notify();
             IOLog("ErhaiKeyboard: wake\n");

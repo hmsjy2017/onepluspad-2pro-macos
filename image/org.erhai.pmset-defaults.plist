@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
+<plist version="1.0"><dict>
+    <key>Label</key><string>org.erhai.pmset-defaults</string>
+    <key>ProgramArguments</key><array><string>/bin/sh</string><string>/opt/erhai/libexec/erhai-pmset-defaults</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>LaunchOnlyOnce</key><true/>
+    <key>StandardOutPath</key><string>/dev/console</string>
+    <key>StandardErrorPath</key><string>/dev/console</string>
+</dict></plist>

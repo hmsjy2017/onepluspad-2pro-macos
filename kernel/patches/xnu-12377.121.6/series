@@ -99,3 +99,4 @@ local/0095-build-version-identity.patch
 local/0098-exec-mount-the-boot-bundle-s-project-image-over-its-own-direc.patch
 @droidvm/pr2-nojop-all-pac-keys-off.patch
 local/0100-exec-let-plugin-hosts-run-keys-off-with-native-PAC.patch
+local/0101-arm64-support-pmic-gpio-volume-down-wake-in-s2idle.patch

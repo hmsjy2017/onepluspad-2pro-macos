@@ -39,11 +39,11 @@ struct Region {
 };
 Region se,wrapper,gcc;
 struct Pin {
-    Region region; uint32_t before;
+    Region region; uint32_t before, beforeIntr;
     bool open(unsigned number) {
         if(region.va) return true;
         if(!region.open(erhaiboard::tlmm+uint64_t(number)*4096,4096))return false;
-        before=region.get(0);return true;
+        before=region.get(0);beforeIntr=region.get(8);return true;
     }
     void config(unsigned mux,unsigned drive,unsigned bias,bool output) {
         uint32_t cfg=(before&~0x3ffu)|mux<<2|drive<<6|bias|(output?0x200:0);
@@ -188,6 +188,19 @@ int hallOpen(){
     if(!hall.open(erhaiboard::hall_gpio))return -1;
     unsigned raw=hall.region.get(4)&1;
     return erhaiboard::hall_active_low ? int(raw) : int(!raw);
+}
+void armWake(bool open){
+    if(!detect.region.va)return;
+    // Latch falling edges (active-low pogo attach) into INTR_STATUS while keeping
+    // summary/PDC routing disabled so piano_pm_wake_arm/check sees bit 16 when open.
+    const uint32_t base=detect.beforeIntr&~0x7dfu;
+    detect.region.set(8,open?(base|0x31au):base);
+    detect.region.set(12,0);
+}
+void clearWake(){
+    if(!detect.region.va)return;
+    detect.region.set(8,detect.beforeIntr&~0x7dfu);
+    detect.region.set(12,0);
 }
 bool detected(){return !(detect.region.get(4)&1);}
 void power(bool enabled){supply.level(enabled);}

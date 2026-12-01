@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tony <42692274+hmsjy2017@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 10:49:48 +0000
+Subject: [PATCH] arm64: support PMIC GPIO volume-down wake in s2idle
+
+On OnePlus Pad 2 Pro (sm8750-erhai), PON RESIN (0x013 bit 6) is wired to
+Volume Up, while Volume Down is an active-low PM8550 GPIO6 input (SPMI
+PPID 0x18d, RT_STS 0x10 bit 0). Add piano-sleep-vol-gpio-ppid and
+piano-sleep-vol-gpio-bit boot arguments so s2idle polls the configured
+PMIC GPIO for PIANO_SRC_VOLUME_DOWN without misinterpreting Volume Up.
+---
+ osfmk/arm64/piano_pm.c | 61 +++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 52 insertions(+), 9 deletions(-)
+
+diff --git a/osfmk/arm64/piano_pm.c b/osfmk/arm64/piano_pm.c
+index 8b08979..84a3e83 100644
+--- a/osfmk/arm64/piano_pm.c
++++ b/osfmk/arm64/piano_pm.c
+@@ -831,10 +831,11 @@ static uint32_t piano_sleep_max_s;                /* piano-sleep-max: wake after
+ static uint32_t piano_sleep_wdt = 1;              /* piano-sleep-wdt */
+ static uint32_t piano_sleep_test_s, piano_sleep_test_count = 1;
+ static uint32_t piano_gpio_hall = PIANO_GPIO_HALL, piano_gpio_kbd_status = PIANO_GPIO_KBD_STATUS;
++static uint32_t piano_vol_gpio_ppid, piano_vol_gpio_bit = 1;
+ 
+ static volatile uint32_t *piano_spmi_core, *piano_spmi_cnfg, *piano_spmi_obsv;
+ static uint32_t piano_spmi_count;
+-static int piano_pon_apid = -1, piano_typec_apid = -1;
++static int piano_pon_apid = -1, piano_typec_apid = -1, piano_vol_gpio_apid = -1;
+ static volatile uint32_t *piano_hall, *piano_kbd_status;   /* TLMM pin pages: +0 CTL, +4 IO, +8 INTR_CFG, +0xc INTR_STATUS */
+ static bool piano_sleep_hw_ready;
+ 
+@@ -994,6 +995,9 @@ piano_sleep_hw_setup(void)
+ 		if ((version >> 28) == 7 && count != 0 && count <= 1024) {
+ 			piano_spmi_count = count;
+ 			piano_pon_apid = piano_spmi_apid(PIANO_PON_PPID);
++			if (piano_vol_gpio_ppid != 0) {
++				piano_vol_gpio_apid = piano_spmi_apid(piano_vol_gpio_ppid);
++			}
+ 			if (piano_sleep_wake & PIANO_SRC_USB) {
+ 				piano_typec_apid = piano_typec_find();
+ 			}
+@@ -1003,19 +1007,35 @@ piano_sleep_hw_setup(void)
+ 	}
+ 	piano_hall = (volatile uint32_t *)ml_io_map(PIANO_TLMM + (uint64_t)piano_gpio_hall * 0x1000ULL, 0x1000);
+ 	piano_kbd_status = (volatile uint32_t *)ml_io_map(PIANO_TLMM + (uint64_t)piano_gpio_kbd_status * 0x1000ULL, 0x1000);
+-	printf("piano-sleep: wake sources: power key and volume-down PON APID %d, cover gpio%u IO %#x, keyboard gpio%u INTR_CFG %#x, "
+-	    "Type-C APID %d\n", piano_pon_apid, piano_gpio_hall, piano_hall ? piano_hall[1] : 0, piano_gpio_kbd_status,
+-	    piano_kbd_status ? piano_kbd_status[2] : 0, piano_typec_apid);
++	printf("piano-sleep: wake sources: power key PON APID %d, volume-down %s APID %d, cover gpio%u IO %#x, keyboard gpio%u INTR_CFG %#x, "
++	    "Type-C APID %d\n", piano_pon_apid, piano_vol_gpio_ppid ? "PMIC GPIO" : "PON",
++	    piano_vol_gpio_ppid ? piano_vol_gpio_apid : piano_pon_apid, piano_gpio_hall, piano_hall ? piano_hall[1] : 0,
++	    piano_gpio_kbd_status, piano_kbd_status ? piano_kbd_status[2] : 0, piano_typec_apid);
+ }
+ 
+ /* What the sources read before the suspend (thread context, interrupts on): an edge from there wakes. */
+ static void
+ piano_wake_baseline(struct piano_pm_wake *b)
+ {
+-	uint8_t pon = 0, misc = 0;
++	uint32_t wanted = piano_sleep_wake;
++	uint8_t pon = 0, misc = 0, vgpio = 0;
+ 	bool pon_ok = piano_pon_apid >= 0 && piano_spmi_read(piano_pon_apid, PIANO_PON_RT_STS, &pon, 1) == 0;
++	if (piano_vol_gpio_ppid != 0) {
++		pon &= ~(uint8_t)PIANO_PON_RESIN;
++		if (piano_vol_gpio_apid >= 0 && piano_spmi_read(piano_vol_gpio_apid, PIANO_PON_RT_STS, &vgpio, 1) == 0) {
++			if ((vgpio & (uint8_t)piano_vol_gpio_bit) == 0) {
++				pon |= PIANO_PON_RESIN;
++			}
++			if (!pon_ok) {
++				wanted &= ~(uint32_t)PIANO_SRC_POWER;
++				pon_ok = true;
++			}
++		} else {
++			wanted &= ~(uint32_t)PIANO_SRC_VOLUME_DOWN;
++		}
++	}
+ 	bool usb_ok = piano_typec_apid >= 0 && piano_spmi_read(piano_typec_apid, 0x0b, &misc, 1) == 0;
+-	piano_pm_wake_arm(b, piano_sleep_wake, pon_ok, pon, piano_hall != NULL, piano_hall ? piano_hall[1] : 0,
++	piano_pm_wake_arm(b, wanted, pon_ok, pon, piano_hall != NULL, piano_hall ? piano_hall[1] : 0,
+ 	    piano_kbd_status != NULL, piano_kbd_status ? piano_kbd_status[2] : 0, piano_kbd_status ? piano_kbd_status[3] : 0,
+ 	    usb_ok, misc);
+ }
+@@ -1024,9 +1044,25 @@ piano_wake_baseline(struct piano_pm_wake *b)
+ static int
+ piano_wake_poll(struct piano_pm_wake *b)
+ {
+-	uint8_t pon = 0, misc = 0;
+-	bool pon_ok = (b->src & (PIANO_SRC_POWER | PIANO_SRC_VOLUME_DOWN)) &&
+-	    piano_spmi_read(piano_pon_apid, PIANO_PON_RT_STS, &pon, 1) == 0;
++	uint8_t pon = 0, misc = 0, vgpio = 0;
++	bool need_pon = (b->src & PIANO_SRC_POWER) != 0 || (piano_vol_gpio_ppid == 0 && (b->src & PIANO_SRC_VOLUME_DOWN) != 0);
++	bool pon_ok = need_pon && piano_spmi_read(piano_pon_apid, PIANO_PON_RT_STS, &pon, 1) == 0;
++	if (piano_vol_gpio_ppid != 0) {
++		if (!pon_ok && b->power_down) {
++			pon |= PIANO_PON_KPDPWR;
++		}
++		pon &= ~(uint8_t)PIANO_PON_RESIN;
++		if (b->src & PIANO_SRC_VOLUME_DOWN) {
++			if (piano_spmi_read(piano_vol_gpio_apid, PIANO_PON_RT_STS, &vgpio, 1) == 0) {
++				if ((vgpio & (uint8_t)piano_vol_gpio_bit) == 0) {
++					pon |= PIANO_PON_RESIN;
++				}
++				pon_ok = true;
++			} else if (b->volume_down) {
++				pon |= PIANO_PON_RESIN;
++			}
++		}
++	}
+ 	bool usb_ok = (b->src & PIANO_SRC_USB) && piano_spmi_read(piano_typec_apid, 0x0b, &misc, 1) == 0;
+ 	return piano_pm_wake_check(b, pon_ok, pon, (b->src & PIANO_SRC_LID) ? piano_hall[1] : 0,
+ 	    (b->src & PIANO_SRC_KEYBOARD) ? piano_kbd_status[3] : 0, usb_ok, misc);
+@@ -1757,6 +1793,13 @@ piano_sleep_init(void)
+ 	if (PE_parse_boot_argn("piano-sleep-kbd-gpio", &piano_gpio_kbd_status, sizeof(piano_gpio_kbd_status)) && piano_gpio_kbd_status >= 256) {
+ 		piano_gpio_kbd_status = PIANO_GPIO_KBD_STATUS;
+ 	}
++	if (PE_parse_boot_argn("piano-sleep-vol-gpio-ppid", &piano_vol_gpio_ppid, sizeof(piano_vol_gpio_ppid)) && piano_vol_gpio_ppid > 0xfff) {
++		piano_vol_gpio_ppid = 0;
++	}
++	if (PE_parse_boot_argn("piano-sleep-vol-gpio-bit", &piano_vol_gpio_bit, sizeof(piano_vol_gpio_bit)) &&
++	    (piano_vol_gpio_bit == 0 || piano_vol_gpio_bit > 0xff || (piano_vol_gpio_bit & (piano_vol_gpio_bit - 1)) != 0)) {
++		piano_vol_gpio_bit = 1;
++	}
+ 	PE_parse_boot_argn("piano-sleep-test-count", &piano_sleep_test_count, sizeof(piano_sleep_test_count));
+ 	PE_parse_boot_argn("piano-sleep-cancel", &piano_sleep_cancel_on, sizeof(piano_sleep_cancel_on));            /* k27 0064 */
+ 	PE_parse_boot_argn("piano-sleep-cancel-test", &piano_sleep_cancel_test, sizeof(piano_sleep_cancel_test));

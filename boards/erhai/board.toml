@@ -324,9 +324,17 @@ sdam_offset = 0xbc
 hall_gpio = 97
 # GPIO_ACTIVE_LOW in the Linux board description: raw 1 is open.
 hall_active_low = true
-# Off until the open reading is confirmed on the device; then on by default.
 lid_enabled = true
 kbd_gpio = 96
+# PSCI idle/suspend levels: 1 ret (core), 2 cl5 (cluster), 3 ss3 (CPU subsystem, requires LLCC ISLAND1).
+cpuidle = 2
+state = 2
+poll_ms = 200
+# 0x01 power-key | 0x02 cover-open | 0x04 usb | 0x08 volume-down | 0x10 keyboard
+wake_mask = 0x1f
+cancel_enabled = true
+# Opt-in CX/DDR deep sleep: programs LLCC ISLAND1 (SCID 12) and promotes cpuidle/state to ss3 (3).
+llcc_island = false
 
 [video]
 carveout_base = 0x9c300000

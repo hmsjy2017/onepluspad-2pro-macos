@@ -800,14 +800,24 @@ def pack_boot(output, inputs, data, trust, persistent=False, esp=False, reset_af
                  f' piano-gpu-mem-ws-reserve-mib={gpu["render_reserve_mib"]}')
         rtc_off = board['rtc']['sdam_offset']
         sleep_cfg = board['sleep']
-        args += ' piano-backlight=2 piano-backlight-auto=1 piano-rotate=3 native-gop-display-builtin=1 piano-input=1 piano-cpuidle=2'
+        input_cfg = board['input']
+        cpuidle_lvl = 3 if sleep_cfg['llcc_island'] else sleep_cfg['cpuidle']
+        sleep_lvl = 3 if sleep_cfg['llcc_island'] else sleep_cfg['state']
+        cancel = int(sleep_cfg['cancel_enabled'])
+        args += f' piano-backlight=2 piano-backlight-auto=1 piano-rotate=3 native-gop-display-builtin=1 piano-input=1 piano-input-dark=100 piano-cpuidle={cpuidle_lvl}'
         args += f' piano-rtc=1 piano-rtc-sdam-offset={rtc_off:#x}'
         # piano-gpu-cohtest=1: the GPU self-test proves cached IO coherence (the Adreno SMMU is dma-coherent in Linux's
         # sm8750.dtsi) and then maps GPU-writable shared buffers cached and coherent instead of uncached.
-        args += (f' piano-policy=2 piano-policy-gpu-mhz=0 piano-sleep=1 piano-sleep-wake=0x3'
+        args += (f' piano-policy=2 piano-policy-gpu-mhz=0 piano-sleep=1 piano-sleep-state={sleep_lvl}'
+                 f' piano-sleep-poll={sleep_cfg["poll_ms"]} piano-sleep-wake={sleep_cfg["wake_mask"]:#x}'
+                 f' piano-sleep-cancel={cancel}'
                  f' piano-policy-lid={int(sleep_cfg["lid_enabled"])} piano-policy-lid-sleep-ac=1'
                  f' piano-sleep-hall-gpio={sleep_cfg["hall_gpio"]} piano-sleep-kbd-gpio={sleep_cfg["kbd_gpio"]}'
-                 f' piano-gpu-suspend=1 piano-gpu-cohtest=1 native-ufs-suspend=1 piano-wifi-sleepoff=2 piano-bt=5')
+                 f' piano-sleep-vol-gpio-ppid={input_cfg["gpio_ppid"]:#x} piano-sleep-vol-gpio-bit={input_cfg["gpio_vol_down_bit"]:#x}'
+                 f' piano-gpu-suspend=1 piano-gpu-suspend-cancel={cancel} piano-screenoff=2 piano-gpu-cohtest=1'
+                 f' native-ufs-suspend=1 native-ufs-suspend-cancel={cancel} piano-wifi-sleepoff=2 piano-bt=5')
+        if sleep_cfg['llcc_island']:
+            args += ' piano-llcc-island=1 piano-llcc-island-live=1'
         args += ' piano-dpu=2 piano-dpu-flip=4 native-gop-display-flip=1 native-gop-display-flip-lossless=1 native-gop-display-120=1 piano-dpu-pcc=1 piano-dpu-ahb-vote=1 piano-dpu-clean-skip=1 native-gop-display-night-shift=1 native-gop-display-shot=1 erhai-port-events=1 piano-torch=2 piano-dp=1'
         # The hardware decoder stays out of VideoToolbox until its output is checked frame by frame against a
         # software reference on this tablet; `sysctl -w kern.piano_video_vt=1` enables it at run time.

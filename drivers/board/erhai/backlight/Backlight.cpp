@@ -4,9 +4,11 @@
 // Hardware reference: linux-sm8750 658c139dd9f3f51acd019545febb65f7a7956be2,
 // drivers/video/backlight/ktz8866.c (KTZ8868) and sm8750-erhai.dts.
 #include <IOKit/IOService.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOUserClient.h>
 #include <IOKit/IODeviceMemory.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/pwr_mgt/IOPM.h>
 #include <libkern/c++/OSBoolean.h>
 #include <libkern/c++/OSData.h>
 #include <libkern/c++/OSDictionary.h>
@@ -153,7 +155,7 @@ class PianoBacklight : public IOService {
     Lamp lamps[2];
     IOLock *lock = nullptr;
     thread_call_t work = nullptr;
-    bool ready = false, power = false;
+    bool ready = false, power = false, systemAwake = true, pmArmed = false;
     bool ambientAllowed = false, ambientEnabled = false, ambientSeen = false;
     unsigned target = 0;
     uint64_t requests = 0;
@@ -167,6 +169,7 @@ public:
     bool start(IOService *provider) override;
     void stop(IOService *provider) override;
     void free() override;
+    IOReturn setPowerState(unsigned long state, IOService *whatDevice) override;
     IOReturn setProperties(OSObject *properties) override;
     using IOService::callPlatformFunction;
     IOReturn callPlatformFunction(const OSSymbol *name, bool wait, void *p1, void *p2, void *p3, void *p4) override;
@@ -254,7 +257,7 @@ bool PianoBacklight::apply(unsigned code, bool on) {
 void PianoBacklight::applyCall(thread_call_param_t arg, thread_call_param_t) {
     auto *self = static_cast<PianoBacklight *>(arg);
     IOLockLock(self->lock);
-    const bool active = self->ready, on = self->power && self->target != 0;
+    const bool active = self->ready, on = self->systemAwake && self->power && self->target != 0;
     const unsigned code = self->target;
     const uint64_t serial = self->requests;
     IOLockUnlock(self->lock);
@@ -266,6 +269,32 @@ void PianoBacklight::applyCall(thread_call_param_t arg, thread_call_param_t) {
     }
     self->setProperty("erhai-backlight-applied", done);
     self->setProperty("erhai-backlight-request", serial, 64);
+}
+
+IOReturn PianoBacklight::setPowerState(unsigned long state, IOService *) {
+    if (state == 0) {
+        IOLockLock(lock);
+        const bool wasReady = ready;
+        systemAwake = false;
+        pmArmed = true;
+        ++requests;
+        IOLockUnlock(lock);
+        if (work) thread_call_cancel_wait(work);
+        if (wasReady) {
+            apply(0, false);
+            publish(0, false);
+        }
+    } else {
+        IOLockLock(lock);
+        const bool resume = pmArmed && ready;
+        systemAwake = true;
+        if (resume) {
+            ++requests;
+            thread_call_enter(work);
+        }
+        IOLockUnlock(lock);
+    }
+    return kIOPMAckImplied;
 }
 
 IOReturn PianoBacklight::request(bool powerRequest, int64_t value) {
@@ -355,6 +384,13 @@ bool PianoBacklight::start(IOService *provider) {
     IOLockLock(lock);
     ready = true;
     IOLockUnlock(lock);
+    static IOPMPowerState states[2] = {
+        {kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+        {kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMDeviceUsable, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0},
+    };
+    PMinit();
+    if (auto *plat = IOService::getPlatform()) plat->PMRegisterDevice(provider, this);
+    if (registerPowerDriver(this, states, 2) == kIOReturnSuccess) changePowerStateTo(1);
     registerService();
     IOLog("ErhaiBacklight: paired KTZ8868 ready, inherited code %u, display power %u\n", target, unsigned(power));
     return true;
@@ -373,7 +409,7 @@ void PianoBacklight::shutdown() {
     }
     for (Lamp &lamp : lamps) lamp.close();
 }
-void PianoBacklight::stop(IOService *provider) { shutdown(); IOService::stop(provider); }
+void PianoBacklight::stop(IOService *provider) { shutdown(); PMstop(); IOService::stop(provider); }
 void PianoBacklight::free() {
     shutdown();
     if (lock) { IOLockFree(lock); lock = nullptr; }

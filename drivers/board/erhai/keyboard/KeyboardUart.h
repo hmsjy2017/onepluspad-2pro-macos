@@ -7,6 +7,8 @@ namespace erhaiuart {
 bool setupPins();
 bool detected();
 int hallOpen();
+void armWake(bool open);
+void clearWake();
 bool start(IOService *owner);
 void power(bool enabled);
 bool stop();

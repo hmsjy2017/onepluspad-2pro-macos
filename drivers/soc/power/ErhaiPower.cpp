@@ -11,7 +11,9 @@
 #include <libkern/c++/OSNumber.h>
 #include <libkern/c++/OSDictionary.h>
 #include <pexpert/pexpert.h>
+#include <IOKit/IOPlatformExpert.h>
 #include <IOKit/IOLib.h>
+#include <IOKit/pwr_mgt/IOPM.h>
 #include <kern/clock.h>
 #include <kern/thread.h>
 
@@ -34,6 +36,7 @@ static Runtime runtime;
 static bool portEvents;
 static unsigned chargeLimit;
 static bool pdStop;
+static volatile uint32_t sleepWant, sleepParked, parkForce, wokeFromSleep;
 static IOLock *snapshotLock;
 static PianoUsbcObservation observation;
 static uint32_t observationGeneration;
@@ -58,6 +61,13 @@ static uint64_t uptimeMs() {
 static void signal() {
     runtime.wake = true;
     IOLockWakeup(runtime.lock, &runtime.wake, true);
+}
+static void kickWorker() {
+    IOLock *lock = __atomic_load_n(&snapshotLock, __ATOMIC_ACQUIRE);
+    if (!lock) return;
+    IOLockLock(lock);
+    signal();
+    IOLockUnlock(lock);
 }
 static void link(void *, int up) {
     IOLockLock(runtime.lock);
@@ -159,7 +169,8 @@ static void connector(uint64_t now) {
     bool status = piano_contract_status_fresh(&c, now);
     bool known = piano_contract_fresh(&c, now);
     flag("ConnectorStatusKnown", status); flag("AdapterContractKnown", known);
-    number("SourcePDOOrigin", c.pdo_origin); number("UCSIStage", c.stage); number("UCSIError", (uint32_t)c.last_error);
+    number("UCSIStage", c.stage); number("UCSIError", (uint32_t)c.last_error);
+    number("SourcePDOOrigin", c.pdo_origin);
     number("UCSITimeouts", c.timeouts); number("UCSIReadReplies", c.read_replies);
     number("UCSIStatusUptimeMS", c.updated_ms, 64);
     if (status) {
@@ -240,12 +251,12 @@ static void dispatch(const Frame &f, uint64_t now) {
     }
 }
 
-static void pump(uint64_t now) {
+static void pump(uint64_t now, bool suspending) {
     Session &s = session;
     PbmState &b = s.battery;
     PianoChargeContract &c = s.contract;
     uint8_t bytes[PIANO_CONTRACT_REQUEST_MAX];
-    if (portEvents) {
+    if (portEvents && !suspending) {
         uint8_t pending = s.port.pending;
         uint8_t enable = s.port.enable;
         unsigned n = usbc_pan_next(&s.port, bytes);
@@ -255,7 +266,7 @@ static void pump(uint64_t now) {
             s.port.enable = enable;
         }
     }
-    if (s.subscribe) {
+    if (s.subscribe && !suspending) {
         unsigned size = pagani_bm_enable_request(bytes);
         if (piano_adsp_send(runtime.channel, bytes, size)) return;
         s.subscribe = false; s.awaitingSubscription = true; s.deadline = now + 1000;
@@ -264,14 +275,17 @@ static void pump(uint64_t now) {
         if (now < s.deadline) return;
         s.awaitingSubscription = false;
     }
-    if (now >= s.refresh || !pagani_bm_has(&b, PbmDesign) || !pagani_bm_has(&b, PbmFull)) {
+    if (!suspending && (now >= s.refresh || !pagani_bm_has(&b, PbmDesign) || !pagani_bm_has(&b, PbmFull))) {
         bool slow = now >= s.slowRefresh || !pagani_bm_has(&b, PbmDesign) || !pagani_bm_has(&b, PbmFull);
         pagani_bm_refresh(&b, slow);
         s.refresh = now + 5000;
         if (slow) s.slowRefresh = now + 60000;
+    } else if (suspending && (s.policy.ownsVoltage || s.policy.ownsInput) && now >= s.refresh) {
+        pagani_bm_refresh(&b, false);
+        s.refresh = now + 100;
     }
-    if (now >= s.contractRefresh) {
-        piano_contract_refresh(&c); s.contractRefresh = now + 5000;
+    if ((!suspending || s.policy.ownsVoltage) && now >= s.contractRefresh) {
+        piano_contract_refresh(&c); s.contractRefresh = now + (suspending ? 100 : 5000);
     }
     if (now >= s.deadline) {
         if (s.readingPdos) s.readingPdos = false;
@@ -308,7 +322,7 @@ static void pump(uint64_t now) {
         input.voltageUV = (uint32_t)b.value[PbmUsbVoltage];
         input.voltageSample = s.voltageSample;
         s.policy.limit = __atomic_load_n(&chargeLimit, __ATOMIC_RELAXED);
-        s.policy.stop = __atomic_load_n(&pdStop, __ATOMIC_RELAXED);
+        s.policy.stop = __atomic_load_n(&pdStop, __ATOMIC_RELAXED) || suspending;
         s.policy.tick(b, input, now);
         number("PDPolicyStage", s.policy.stage);
         flag("PDRestoreFailed", s.policy.restoreFailed);
@@ -321,7 +335,7 @@ static void pump(uint64_t now) {
     }
     /* If UCSI lacks GET_PDOS, read the board's source objects between two
      * agreeing connector-status replies. Keep the battery owner serialized. */
-    bool verify = c.stage == PianoContractVerify && !c.wire && !c.in_flight && !(c.features & 16u);
+    bool verify = !suspending && c.stage == PianoContractVerify && !c.wire && !c.in_flight && !(c.features & 16u);
     if (!verify) s.attemptedPdos = false;
     if (verify && !s.attemptedPdos && !pagani_bm_busy(&b)) {
         pbat_put32(bytes, PBM_OWNER); pbat_put32(bytes+4, PBM_TYPE_REQUEST);
@@ -383,25 +397,43 @@ static void worker(void *, wait_result_t) {
             IOLockUnlock(runtime.lock);
             if (ready) dispatch(packet, uptimeMs());
         }
+        if (__atomic_exchange_n(&wokeFromSleep, 0u, __ATOMIC_ACQUIRE)) {
+            session.policy.failed = false;
+            if (ready && session.contract.quarantined) {
+                piano_contract_link(&session.contract, true);
+                session.contract.connector = ERHAI_UCSI_CONNECTOR;
+            }
+            session.refresh = 0;
+            session.slowRefresh = 0;
+            session.contractRefresh = 0;
+        }
+        const bool suspending = __atomic_load_n(&sleepWant, __ATOMIC_ACQUIRE) != 0;
         uint64_t now = uptimeMs();
-        if (ready) pump(now);
+        if (ready && !(suspending && __atomic_load_n(&sleepParked, __ATOMIC_ACQUIRE))) pump(now, suspending);
+        const bool canPark = suspending && (!ready || __atomic_load_n(&parkForce, __ATOMIC_ACQUIRE) ||
+            (!session.policy.ownsVoltage && !session.policy.ownsInput &&
+             session.policy.pending == ChargePolicy::None && !pagani_bm_busy(&session.battery) &&
+             !session.contract.in_flight && !session.readingPdos));
         IOLockLock(runtime.lock);
         if (portEvents && runtime.epoch == session.epoch) {
             observation = piano_usbc_observe(&session.contract, true, ready, now);
             observation.generation = observationGeneration;
             observationPD = session.pd;
         }
-        if (!runtime.count && !runtime.wake) {
+        if (canPark) {
+            __atomic_store_n(&sleepParked, 1u, __ATOMIC_RELEASE);
+            while (__atomic_load_n(&sleepWant, __ATOMIC_ACQUIRE) && runtime.epoch == epoch && runtime.up == up) {
+                runtime.wake = false;
+                IOLockSleep(runtime.lock, &runtime.wake, THREAD_UNINT);
+            }
+        } else if (!runtime.count && !runtime.wake) {
             uint64_t deadline;
-            unsigned delay = !ready ? 1000 : session.contract.stage != PianoContractIdle ? 100 : 1000;
+            unsigned delay = !ready ? 1000 : (suspending || session.contract.stage != PianoContractIdle) ? 50 : 1000;
             uint64_t sleepStart = uptimeMs();
             clock_interval_to_deadline(delay, kMillisecondScale, &deadline);
             IOLockSleepDeadline(runtime.lock, &runtime.wake, deadline, THREAD_UNINT);
             uint64_t wokeAt = uptimeMs();
             if (wokeAt > sleepStart + delay + 1500) {
-                // mach_absolute_time advances across s2idle retention; shift active
-                // command timestamps by the suspended interval so neither UCSI nor
-                // battery queries falsely time out or quarantine across sleep.
                 uint64_t slept = wokeAt - sleepStart;
                 if (session.deadline) session.deadline += slept;
                 session.policy.slept(slept);
@@ -450,6 +482,13 @@ static bool start(IOService *service) {
     IOLockUnlock(runtime.lock);
     if (!ch) return false;
     __atomic_store_n(&snapshotLock, runtime.lock, __ATOMIC_RELEASE);
+    static IOPMPowerState states[2] = {
+        {kIOPMPowerStateVersion1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0},
+        {kIOPMPowerStateVersion1, kIOPMPowerOn | kIOPMDeviceUsable, kIOPMPowerOn, kIOPMPowerOn, 0, 0, 0, 0, 0, 0, 0, 0},
+    };
+    service->PMinit();
+    if (auto *plat = IOService::getPlatform()) plat->PMRegisterDevice(service->getProvider(), service);
+    if (service->registerPowerDriver(service, states, 2) == kIOReturnSuccess) service->changePowerStateTo(1);
     service->registerService();
     return true;
 }
@@ -457,10 +496,45 @@ static bool start(IOService *service) {
 
 class ErhaiPower : public IOService {
     OSDeclareDefaultStructors(ErhaiPower)
+    bool pmArmed = false;
 public:
     void stop(IOService *provider) override {
         __atomic_store_n(&erhaipower::pdStop, true, __ATOMIC_RELAXED);
+        erhaipower::kickWorker();
+        PMstop();
         IOService::stop(provider);
+    }
+    void systemWillShutdown(IOOptionBits specifier) override {
+        __atomic_store_n(&erhaipower::pdStop, true, __ATOMIC_RELAXED);
+        erhaipower::kickWorker();
+        IOService::systemWillShutdown(specifier);
+    }
+    IOReturn setPowerState(unsigned long state, IOService *) override {
+        if (state == 0) {
+            pmArmed = true;
+            __atomic_store_n(&erhaipower::sleepParked, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&erhaipower::parkForce, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&erhaipower::sleepWant, 1u, __ATOMIC_RELEASE);
+            erhaipower::kickWorker();
+            for (unsigned i = 0; i < 80; ++i) {
+                if (__atomic_load_n(&erhaipower::sleepParked, __ATOMIC_ACQUIRE)) break;
+                IOSleep(10);
+            }
+            if (!__atomic_load_n(&erhaipower::sleepParked, __ATOMIC_ACQUIRE)) {
+                __atomic_store_n(&erhaipower::parkForce, 1u, __ATOMIC_RELEASE);
+                erhaipower::kickWorker();
+                for (unsigned i = 0; i < 10; ++i) {
+                    if (__atomic_load_n(&erhaipower::sleepParked, __ATOMIC_ACQUIRE)) break;
+                    IOSleep(10);
+                }
+            }
+        } else if (pmArmed) {
+            __atomic_store_n(&erhaipower::wokeFromSleep, 1u, __ATOMIC_RELEASE);
+            __atomic_store_n(&erhaipower::parkForce, 0u, __ATOMIC_RELEASE);
+            __atomic_store_n(&erhaipower::sleepWant, 0u, __ATOMIC_RELEASE);
+            erhaipower::kickWorker();
+        }
+        return kIOPMAckImplied;
     }
     IOReturn setProperties(OSObject *properties) override {
         OSDictionary *dict = OSDynamicCast(OSDictionary, properties);
@@ -468,6 +542,7 @@ public:
         if (!n || !erhaipower::ChargePolicy::validLimit(n->unsigned64BitValue()) || n->unsigned64BitValue() > 80)
             return kIOReturnBadArgument;
         __atomic_store_n(&erhaipower::chargeLimit, n->unsigned32BitValue(), __ATOMIC_RELAXED);
+        erhaipower::kickWorker();
         return kIOReturnSuccess;
     }
     bool start(IOService *provider) override {
