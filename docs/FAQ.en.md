@@ -62,16 +62,16 @@ Not available:
 Known limitations:
 
 - The installer supports only the 512 GB model.
-- Video and the aerial lock-screen wallpaper are decoded in software and use a lot of power; see [the next question](#why-video-and-the-aerial-lock-screen-use-so-much-power).
+- Without `vpu35_4v.mbn` staged, or when playing 4K video (including the aerial lock-screen wallpaper), video is decoded in software and uses more power; see [the next question](#why-video-and-the-aerial-lock-screen-use-so-much-power).
 - With dual boot, Ubuntu's kernel package is held at its current version and does not follow Ubuntu upgrades; changing the kernel requires rebuilding the coexistence entry for the new kernel first; see [dual boot](INSTALL.en.md#dual-boot).
 
 Planned, roughly in this order, with no promised version: choosing the system at power-on; the original 67 W fast charging and deep standby; external displays, pairing Bluetooth peripherals and charging the pen.
 
 ## Why video and the aerial lock screen use so much power
 
-Hardware video decoding still has problems and is off by default, so video is decoded in software by the CPU and uses more power than on native macOS.
+When stock `PianoVideo/vpu35_4v.mbn` is staged on `macos_esp`, H.264/HEVC video up to 1080p60 is wired up to Iris VPU 3.5 VideoToolbox hardware decoding (pending on-device verification); if that firmware is absent or paused via `sysctl -w kern.piano_video_vt=0`, video falls back to CPU software decoding and uses more power than on native macOS.
 
-The aerial lock-screen wallpaper is a 4K HEVC video, also decoded in software. To save power, choose a still picture as the wallpaper in System Settings and do not pick an aerial screen saver.
+The aerial lock-screen wallpaper is a 4K HEVC video outside the current 1080p60 hardware admission envelope, so it is still decoded in software. To save power, choose a still picture as the wallpaper in System Settings and do not pick an aerial screen saver.
 
 ## Which settings differ from native macOS
 
@@ -85,7 +85,7 @@ Only what had to change:
 | SecureToken for the account | Not enabled | The tablet has no Apple security chip; with it enabled the password cannot be changed |
 | Lock delay | One extra system profile setting | Without a security chip the system locks the moment the screen turns off; with this setting, locking follows the native delay |
 | Background services watchdogd, PerfPowerServices, audiomxd, AppSSODaemon, cryptexd, apsd, msrpc.* | Off | The hardware or services they need are not on this tablet; left on they only keep failing |
-| Hardware video decoding | Off | Still has problems; see the previous question |
+| Hardware video decoding | Enabled up to 1080p60 when `vpu35_4v.mbn` is staged | Falls back automatically to software decode when firmware is absent or for 4K streams; see the previous question |
 
 The wallpaper, screen saver, password on wake and Spotlight are the same as on native macOS. Security differences are described in [security](../SECURITY.en.md).
 

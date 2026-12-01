@@ -383,9 +383,11 @@ USB host controller and Type-C observations
 SM8750 Iris video decoding
   Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro, 3365412ecd7bfe63fd7a7c83e309a25c8bec6119
   PianoVideo, the firmware loader and shared headers are built from Leo Zhang's
-  UniXNU-xiaomipad8pro source pinned in pins/video.lock.toml, with board changes
-  in drivers/soc/video. BSD-2-Clause-Patent, except for the MIT Sm8750Scm
-  client from Adreno830 (1a1321056ffc5428ae925f4680093718b46ca7c2).
+  UniXNU-xiaomipad8pro source pinned in pins/video.lock.toml, with HFI/VT
+  cancellation, queue bounds and RAW loan fixes (4c1fcc2, 6bf19b0, 5746776) and
+  board/1080p60/420f changes in drivers/soc/video. BSD-2-Clause-Patent, except
+  for the MIT Sm8750Scm client from Adreno830
+  (1a1321056ffc5428ae925f4680093718b46ca7c2).
   The VT frontend derives from UniXNU-droidvm-piano at
   706338e309b410a1f04d87eb3ae009612577aedf, BSD-2-Clause-Patent.
   Original notices are in package/PianoVideo/{LICENSE,UPSTREAM} and vt/.
@@ -402,7 +404,9 @@ Native peripheral and display integration:
   751a0a12a6169c1af1d1d9f3e2b7ae2a8bd004cb, BSD-2-Clause-Patent:
   PianoTorch/piano-torch, PianoDp state machine, PianoCamera framework,
   DPU M2, Night Shift and gop-shot; A830 fence snapshots
-  (1d91601, a939f26, 1c86f45); Bluetooth LE mask/NVM fixes (553f6af, 2f3c0e2).
+  (1d91601, a939f26, 1c86f45); Bluetooth LE mask/NVM fixes (553f6af, 2f3c0e2);
+  MIT Metal frontend YCbCr surface and bounded IOSurface import changes (0003,
+  0006 in userland/metal/patches/metal-native-display.patch).
   XNU patches 0075/0076 are APSL-2.0.
 - https://github.com/yzddmr6/linux-sm8750,
   658c139dd9f3f51acd019545febb65f7a7956be2 and

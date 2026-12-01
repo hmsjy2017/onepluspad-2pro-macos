@@ -56,7 +56,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | ✅ | Flashlight | Run `piano-torch on` or `piano-torch off` in Terminal |
 | ✅ | Multi-boot | Coexists with Ubuntu and Android; Ubuntu starts by default, and its menu restarts into macOS |
 | 🟡 | Bluetooth | Scans for nearby devices; pairing keyboards, mice and headphones is not yet supported |
-| 🟡 | Video playback | Hardware decoding is off by default; the CPU decodes in software, which plays normally at higher power consumption |
+| 🟡 | Video playback | 1080p60 H.264/HEVC VideoToolbox hardware decoding on Iris VPU 3.5 is wired up (enabled automatically when `vpu35_4v.mbn` is staged, falling back to CPU software decode when absent or for 4K streams; pending on-device verification) |
 | ❌ | External displays | Video output is not yet supported |
 | ❌ | Stock 67 W fast charging, deep standby | In development |
 | ❌ | Apple Account, iCloud, App Store, online system updates, FileVault | They depend on a Mac's security chip, which this device lacks |

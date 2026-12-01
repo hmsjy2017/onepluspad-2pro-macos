@@ -103,7 +103,7 @@ Ubuntu 与 Android 通过已有的 `erhai-switch` 切换时，需要同步更新
 | 自动旋屏 | 加速度计四方向自动旋转与触控坐标同步映射 |
 | 睡眠与唤醒 | `s2idle` 系统睡眠，支持电源键、霍尔盖与定时器唤醒，唤醒后 Wi‑Fi 自动重连 |
 | USB-C | Type-C UCSI 角色感知与 xHCI 主机控制器借还切换。设备模式下的开发配置提供实时内核日志、用户态串口、键鼠输入及 CDC-NCM 文件传输 |
-| 视频解码 | Iris VPU 3.5 驱动和 VideoToolbox 接入已有；默认不接管 VideoToolbox（`piano-video-vt=0`），1080p H.264/HEVC 播放还有问题 |
+| 视频解码 | Iris VPU 3.5 驱动、NativeMetal 双平面 YCbCr 纹理与 VideoToolbox 1080p60 H.264/HEVC 硬件解码接入（`piano-video-vt=1`；探测到 `macos_esp` 上的 `vpu35_4v.mbn` 时发布，缺失或 4K 流回退软件解码，支持 `sysctl -w kern.piano_video_vt=0` 或 `1` 运行时切换） |
 | 外接显示器 | 已接入 USB-C 端口状态；尚无实际 DP 链路训练和外屏输出 |
 | 相机 | 专用 `ErhaiCamera.app` / `erhai-camera` 前后摄固定焦点 PNG 抓帧；不含自动对焦、录像或系统通用摄像头接口 |
 | 手电筒 | 后置四通道开关，默认 400 mA，最高 1000 mA；`piano-torch` 命令行控制 |

@@ -103,7 +103,7 @@ Storage write rule: code that can write internal storage accepts only partitions
 | Auto-rotation | Accelerometer-driven four-edge screen rotation with synchronized touch coordinate mapping |
 | Sleep and wake | `s2idle` system sleep with power-key, hall-lid and timer wake, plus automatic Wi‑Fi rejoin |
 | USB-C | Type-C UCSI role notifications and xHCI host controller loan/return switching. In device mode the development configuration provides live kernel logs, a userspace serial console, keyboard and pointer input, and CDC-NCM file transfer |
-| Video decoding | Iris VPU 3.5 driver and VideoToolbox integration; VideoToolbox is not taken over by default (`piano-video-vt=0`), and 1080p H.264/HEVC playback still has problems |
+| Video decoding | Iris VPU 3.5 driver, NativeMetal two-plane YCbCr textures and VideoToolbox 1080p60 H.264/HEVC hardware decode (`piano-video-vt=1`; published when `vpu35_4v.mbn` is present on `macos_esp`, falling back to software decode when absent or for 4K streams, and toggleable at run time via `sysctl -w kern.piano_video_vt=0` or `1`) |
 | External displays | USB-C port state is available; actual DP link training and external scanout remain unimplemented |
 | Cameras | Fixed-focus front/rear PNG capture through `ErhaiCamera.app` / `erhai-camera`; autofocus, recording and system-wide camera interfaces are not provided |
 | Torch | Rear four-channel on/off, 400 mA by default and up to 1000 mA; controlled with the `piano-torch` command |

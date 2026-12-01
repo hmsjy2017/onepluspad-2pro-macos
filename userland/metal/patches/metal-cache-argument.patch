@@ -3,7 +3,7 @@ Origin: https://github.com/Droid-VM/NativeMetal 7e5c5210c5b17d9f41bf0063b7ec5f4c
 
 --- a/NativeBridgeMetalFrontend.mm
 +++ b/NativeBridgeMetalFrontend.mm
-@@ -6587,7 +6587,7 @@
+@@ -6596,7 +6596,7 @@
     if(fd!=STDERR_FILENO){dup2(fd,STDERR_FILENO);close(fd);}
    }
   }

@@ -1,10 +1,10 @@
 SPDX-License-Identifier: MIT
 Copyright (c) 2026, Leo Zhang.
-Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e57eb8b40c44b35f1af (frontend changes 0001, 0004, 0005)
+Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e57eb8b40c44b35f1af (frontend changes 0001, 0003, 0004, 0005, 0006)
 
 --- a/NativeBridgeMetalFrontend.mm
 +++ b/NativeBridgeMetalFrontend.mm
-@@ -574,9 +574,14 @@
+@@ -574,9 +574,14 @@ static bool logGpuOn() {static const bool on=getenv("SHENG_LOG_GPU")!=nullptr;re
   os_log(OS_LOG_DEFAULT,"%{public}s",glogText.UTF8String?:"?");}}while(0)
  // NBLOG lines (refusals and other problems, rare) stay in the unified log whatever log-gpu says, and public: NSLog(@"%@") stored
  // every line as <private>, so a refusal's reason was unreadable in a log archive.
@@ -20,7 +20,72 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
  // The render server does not get past the loss of its GPU context: CoreAnimation keeps submitting to the dead context and
  // the display shows the surfaces it composed last until backboardd restarts (the hang's evidence is in the host's KGSL log
  // and the context's loss mask, not here). End it once its completed handlers have seen the error; launchd starts it
-@@ -1779,22 +1784,26 @@
+@@ -1358,23 +1363,30 @@ static std::mutex &gSurfaceImportLock=*new std::mutex;   // never destroyed (see
+ // completion and on memory pressure (native_bridge_metal_trim_surface_imports).
+ #include <map>
+ #include <tuple>
+-struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;};
++// Bound optional IOSurface import retains (64 MiB ceiling, 2 s idle age) so video decode pools do not pin wired GPU VA indefinitely.
++static constexpr uint64_t kHeldImportBytes=64ull<<20,kHeldImportIdleUs=2000000;
++struct HeldImport {NBBuffer *buffer;IOSurfaceRef surface;uint64_t bytes,lastUse,order;};
+ // Under gSurfaceImportLock. Never destroyed: a completion thread may still trim it while the process exits.
+ static auto &gHeldImports=*new std::map<std::tuple<uint64_t,uint64_t,uint64_t>,HeldImport>;
++static uint64_t gHeldImportHeldBytes=0,gHeldImportSequence=0;
+ static NSUInteger gSurfaceImportsPruned=64;     // the table size at which dead associations are next pruned
+-// Drops (into `gone`, released by the caller outside the lock) every held import whose surface only the import still retains, or every
+-// one when `all`. A held import's surface is the one its import retains (NBBuffer.importedSurface), never a caller's: the same surface
+-// (identity, address, size) reaches a hit through another IOSurfaceRef object, which its owner may release while the import is still
+-// held, and its retain count was then read from freed memory (backboardd faulted in this loop on a completion thread).
+-static void pruneHeldImports(bool all,std::vector<NBBuffer *> &gone) {
++// Drops (into `gone`, released by the caller outside the lock) every held import whose surface only the import still retains, or idle
++// past kHeldImportIdleUs, or every one when `all`, then evicts oldest entries past `budget`.
++static void pruneHeldImports(bool all,uint64_t now,uint64_t budget,std::vector<NBBuffer *> &gone) {
+  for(auto it=gHeldImports.begin();it!=gHeldImports.end();) {
+-  if(all || CFGetRetainCount(it->second.surface)<=1){gone.push_back(it->second.buffer);it=gHeldImports.erase(it);}
+-  else ++it;
++  if(all || CFGetRetainCount(it->second.surface)<=1 || (now>=it->second.lastUse && now-it->second.lastUse>=kHeldImportIdleUs)) {
++   gone.push_back(it->second.buffer);gHeldImportHeldBytes-=it->second.bytes;it=gHeldImports.erase(it);
++  } else ++it;
++ }
++ while(gHeldImportHeldBytes>budget && !gHeldImports.empty()) {
++  auto oldest=std::min_element(gHeldImports.begin(),gHeldImports.end(),
++   [](const auto &a,const auto &b){return a.second.order<b.second.order;});
++  gone.push_back(oldest->second.buffer);gHeldImportHeldBytes-=oldest->second.bytes;gHeldImports.erase(oldest);
+  }
+ }
+ static void trimHeldImports(bool all) {
+  std::vector<NBBuffer *> gone;
+- {std::lock_guard<std::mutex> lock(gSurfaceImportLock);pruneHeldImports(all,gone);}
++ {std::lock_guard<std::mutex> lock(gSurfaceImportLock);pruneHeldImports(all,nowUs(),kHeldImportBytes,gone);}
+  gone.clear();   // the imports' last frontend references go here, outside the lock
+ }
+ extern "C" void native_bridge_metal_trim_surface_imports(void) {trimHeldImports(false);}
+@@ -1464,7 +1476,7 @@ static void watchIdleMemory() {
+   timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_global_queue(QOS_CLASS_UTILITY,0));
+   if(!timer)return;
+   dispatch_source_set_timer(timer,dispatch_time(DISPATCH_TIME_NOW,2*NSEC_PER_SEC),2*NSEC_PER_SEC,250*NSEC_PER_MSEC);
+-  dispatch_source_set_event_handler(timer,^{if(gDevice)gTrimmedBlocks+=nmb_device_trim_memory(gDevice,2000);});
++  dispatch_source_set_event_handler(timer,^{trimHeldImports(false);if(gDevice)gTrimmedBlocks+=nmb_device_trim_memory(gDevice,2000);});
+   dispatch_activate(timer);
+  });
+ }
+@@ -1472,8 +1484,13 @@ static void watchIdleMemory() {
+ // surface, which nothing here retains, and a later prune read its retain count after the caller freed it (backboardd died on the isa
+ // authentication inside CFGetRetainCount, called from pruneHeldImports at a command buffer's completion).
+ static void holdImport(uint64_t identity,uint64_t address,uint64_t bytes,NBBuffer *buffer,std::vector<NBBuffer *> &gone) {
+- pruneHeldImports(false,gone);
+- gHeldImports[{identity,address,bytes}]={buffer,buffer.importedSurface};
++ const uint64_t now=nowUs();
++ auto it=gHeldImports.find({identity,address,bytes});
++ if(it!=gHeldImports.end()){it->second.lastUse=now;it->second.order=++gHeldImportSequence;pruneHeldImports(false,now,kHeldImportBytes,gone);return;}
++ if(!bytes || bytes>kHeldImportBytes){pruneHeldImports(false,now,kHeldImportBytes,gone);return;}
++ pruneHeldImports(false,now,kHeldImportBytes-bytes,gone);
++ gHeldImports[{identity,address,bytes}]={buffer,buffer.importedSurface,bytes,now,++gHeldImportSequence};
++ gHeldImportHeldBytes+=bytes;
+ }
+ static NBBuffer *surfaceBuffer(IOSurfaceRef surface,void *base,size_t bytes) {
+  struct Key {uint64_t identity,address,bytes;};
+@@ -1779,22 +1796,19 @@ static bool b3a8Planes(IOSurfaceRef surface,size_t allocation,size_t planes[4])
   gSurfaceB3a8++;
   return true;
  }
@@ -29,20 +94,21 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
 +// Each explicitly described plane uses planar layout, including plane 0 of a one-plane BGRA surface.
 +static NBTexture *textureOnSurface(NBBuffer *buffer,MTLTextureDescriptor *d,IOSurfaceRef surface,NSUInteger planes,NSUInteger plane,NSUInteger offset,NSUInteger row) {
   NmbTextureDescriptor descriptor;if(!buffer || !textureDescriptor(d,&descriptor))return nil;
-  // macOS: the runtime converts a two-plane YCbCr texture on the CPU at every encoder that uses it (planes to staging, then a dispatch):
-  // WindowServer's 4096x2160 wallpaper frames took the guest into jetsam. Above 1 Mpx such a texture is refused here unless it is read
-  // in place; the 8-bit formats were converted once per surface contents before this (convertedYCbCrTexture).
+- // macOS: the runtime converts a two-plane YCbCr texture on the CPU at every encoder that uses it (planes to staging, then a dispatch):
+- // WindowServer's 4096x2160 wallpaper frames took the guest into jetsam. Above 1 Mpx such a texture is refused here unless it is read
+- // in place; the 8-bit formats were converted once per surface contents before this (convertedYCbCrTexture).
 - if(kMacOS && d.pixelFormat>=500 && d.pixelFormat<600 && (uint64_t)d.width*d.height>1024*1024 &&
-+ if(planes>=2 && kMacOS && d.pixelFormat>=500 && d.pixelFormat<600 && (uint64_t)d.width*d.height>1024*1024 &&
-     !(ycbcrPlanesInPlace() && plane==0 && (d.pixelFormat==500 || d.pixelFormat==505 ||
-     d.pixelFormat==540 || d.pixelFormat==543))){
-   static std::atomic<unsigned> refusals;   // the server asks again at every frame
-   if(refusals++<4)NBLOG(@"native-metal: surface texture refused: %lux%lu YCbCr format %lu converts on the CPU",(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.pixelFormat);
-   return nil;}
+-    !(ycbcrPlanesInPlace() && plane==0 && (d.pixelFormat==500 || d.pixelFormat==505 ||
+-    d.pixelFormat==540 || d.pixelFormat==543))){
+-  static std::atomic<unsigned> refusals;   // the server asks again at every frame
+-  if(refusals++<4)NBLOG(@"native-metal: surface texture refused: %lux%lu YCbCr format %lu converts on the CPU",(unsigned long)d.width,(unsigned long)d.height,(unsigned long)d.pixelFormat);
+-  return nil;}
 - const uint64_t base=(uintptr_t)IOSurfaceGetBaseAddress(surface),chroma=(uintptr_t)IOSurfaceGetBaseAddressOfPlane(surface,1);
 - uint64_t chromaOffset=chroma>=base?chroma-base:0,chromaRow=IOSurfaceGetBytesPerRowOfPlane(surface,1);
 - size_t computed[4];   // myron: a 'b3a8' surface without plane rows
 - if(!chromaRow && b3a8Planes(surface,IOSurfaceGetAllocSize(surface),computed)){chromaOffset=computed[2];chromaRow=computed[3];}
++ // UniXNU-piano (frontend 0003): no fixed 1 Mpx cap on two-plane YCbCr surface textures; the runtime reads 4:2:0 planes in place or
++ // converts on the GPU, so 1080p/4K video frames in client apps and P010 surfaces are admitted when Turnip and the kernel can back them.
 + uint64_t chromaOffset=0,chromaRow=0;
 + if(planes>=2) {
 +  const uint64_t base=(uintptr_t)IOSurfaceGetBaseAddress(surface),chroma=(uintptr_t)IOSurfaceGetBaseAddressOfPlane(surface,1);
@@ -54,7 +120,7 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
   NmbTexture *handle=nmb_texture_new_on_surface(buffer.handle,&descriptor,offset,row,IOSurfaceGetPixelFormat(surface),plane,
    IOSurfaceGetWidth(surface),IOSurfaceGetHeight(surface),chromaOffset,chromaRow);
   if(!handle){NBLOG(@"native-metal: texture over surface refused: %@",lastError());return nil;}
-@@ -1923,6 +1932,11 @@
+@@ -1923,6 +1937,11 @@ static void libraryAirBytes(NBLibrary *library,const void *bytes,size_t length)
   }
  }
  @implementation NBFunction
@@ -66,11 +132,10 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
  - (NSArray *)stageInputAttributes {
   if(!_handle)return nil;
   int32_t count=nmb_function_attribute_count(_handle);if(count<=0)return nil;
-@@ -2075,6 +2089,27 @@
-   const uint64_t bytes=constantBytes(v.dataType);
+@@ -2076,6 +2095,27 @@ static NSError *functionLookupError(NBLibrary *library, NSString *name, NSString
    if(!bytes || !v.data){if(error)*error=nbError([NSString stringWithFormat:@"constant type %lu is not qualified",(unsigned long)v.dataType]);return nil;}
    constants.push_back({v.dataType,group?0:v.index,group?v.name.UTF8String:nullptr,v.data,bytes});
-+ }
+  }
 + // QuartzCore's generic vertex functions take the actual texcoord counts from buffer 0.
 + // Without both optional FCs, the AIR static initializer loses its generic texture/chroma
 + // matrix predicates. Give the bridge defined operands without changing the runtime counts.
@@ -91,10 +156,11 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
 +   if(!noted.test_and_set(std::memory_order_relaxed))
 +    NBLOG(@"native-metal: QuartzCore generic vertex texcoord matrices enabled (%@)",name);
 +  }
-  }
++ }
   std::string text;
   for(const NmbConstant &c:constants) {
-@@ -3046,31 +3081,7 @@
+   char head[32];if(!c.name)snprintf(head,sizeof head,"#%llu",(unsigned long long)c.index);
+@@ -3046,31 +3086,7 @@ static uint64_t call(uint64_t ticket) {
   uint64_t out=0;size_t size=sizeof out;
   return gCall(gConnection,gSelector,in,sizeof in,&out,&size)==0?out:0;
  }
@@ -127,7 +193,7 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
  // Only a display thread's commits (com.apple.coreanimation.display.*: the frame its swap shows next); the render server's other
  // work waits as Metal says.
  static bool displayThread() {
-@@ -3107,29 +3118,7 @@
+@@ -3107,29 +3123,7 @@ static uint64_t call(uint64_t ticket,const Record *records,uint32_t count,uint32
   uint64_t out=0;size_t size=sizeof out;
   return gCall(gConnection,gSelector,&in,sizeof in-sizeof in.records+count*sizeof(Record),&out,&size)==0?out:0;
  }
@@ -158,7 +224,7 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
  // The IOSurfaces of `surfaces` (textures), each marked written when a texture of it is in `written`.
  static uint64_t begin(NSSet *surfaces,NSSet *written) {
   if(!surfaces.count || !available())return 0;
-@@ -4405,7 +4394,13 @@
+@@ -4405,7 +4399,13 @@ static char kUserDictionaryKey;
   return [self encoder:[NBComputeEncoder new] make:^{return nmb_compute_encoder_new(handle);} what:@"computeCommandEncoder"];
  }
  - (id<MTLComputeCommandEncoder>)computeCommandEncoderWithDispatchType:(MTLDispatchType)type {
@@ -173,7 +239,7 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
   return [self computeCommandEncoder];
  }
  - (id<MTLBlitCommandEncoder>)blitCommandEncoder {
-@@ -5843,7 +5838,7 @@
+@@ -5843,7 +5843,7 @@ static void fillBaseLimits(id device);
   if(start<(uintptr_t)base || start-(uintptr_t)base>=allocation || !row){refuseSurface(3,surface,d,plane,start-(uintptr_t)base,row);return nil;}
   const size_t bytes=(allocation+page-1)&~(page-1);
   NBBuffer *buffer=surfaceBuffer(surface,base,bytes);if(!buffer){refuseSurface(4,surface,d,plane,start-(uintptr_t)base,row);return nil;}
@@ -182,7 +248,7 @@ Origin: https://github.com/lenzhang/UniXNU-xiaomipad8pro 2438556c77c90c22c7b76e5
   if(!texture){refuseSurface(5,surface,d,plane,start-(uintptr_t)base,row);return nil;}
   if(gLogTextures)logTexture("iosurface",d,surface,plane,base,start-(uintptr_t)base,row,texture!=nil);
   gSurfaceTextures++;texture.surface=(IOSurfaceRef)CFRetain(surface);[texture countUse];return (id<MTLTexture>)texture;
-@@ -6455,7 +6450,12 @@
+@@ -6455,7 +6455,12 @@ static void installAnswers(Class cls) {
    SEL sel=sel_registerName(name);uint64_t value=0;
    switch(kind) {
    case NMB_ANSWER_COUNT: case NMB_ANSWER_FLAG:

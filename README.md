@@ -56,7 +56,7 @@
 | ✅ | 手电筒 | 在终端运行 `piano-torch on` 开启，`piano-torch off` 关闭 |
 | ✅ | 多系统 | 可与 Ubuntu、Android 共存；默认进入 Ubuntu，可从菜单重启进入 macOS |
 | 🟡 | 蓝牙 | 支持扫描周边设备，暂不支持配对键盘、鼠标与耳机 |
-| 🟡 | 视频播放 | 硬件解码默认关闭，由 CPU 软件解码，可正常播放但功耗较高 |
+| 🟡 | 视频播放 | 已接入 Iris VPU 3.5 的 1080p60 H.264/HEVC VideoToolbox 硬件解码（放入 `vpu35_4v.mbn` 时自动启用，未放入或 4K 视频回退至 CPU 软件解码；待真机验证） |
 | ❌ | 外接显示器 | 暂不支持画面输出 |
 | ❌ | 原装 67 W 快充、深度待机 | 开发中 |
 | ❌ | Apple 账户、iCloud、App Store、系统在线更新、FileVault | 依赖 Mac 的安全芯片，本设备不具备 |
