@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
-# One-time Ubuntu and macOS selection
+# Boot-time and one-time Ubuntu and macOS selection
 
 [中文](README.md)
 
-The combined image boots the Ubuntu kernel with the RPMh voltage handoff fix and the original release initramfs by default. When the existing pmsg ring holds a valid one-time macOS request, the selector clears and reads back the request region before entering the embedded Erhai BootShim and board UEFI. Invalid or conflicting records and an unsuccessful clear all select Ubuntu.
+The combined image boots the Ubuntu kernel with the RPMh voltage handoff fix and the original release initramfs by default. When the existing pmsg ring holds a valid one-time macOS request, the selector clears and reads back the request region and enters the embedded Erhai BootShim and board UEFI immediately; otherwise it presents a 5-second interactive boot menu on the inherited ABL splash framebuffer (Ubuntu highlighted by default, Volume Up/Down switches between Ubuntu and macOS, Power confirms immediately, and countdown expiry boots the highlighted OS; off-mode charging, recovery and installer modes skip the menu automatically). Invalid or conflicting pmsg records and an unsuccessful clear never trigger the one-time request path.
 
 Package from the project root, using the same pinned download cache as the project build. The builder reads the DT, initramfs and kernel configuration from the locked Erhai kernel deb and rebuilds Linux from pinned sources. Supply the small ESP-loader v2 image for macOS, or the read-only UFS probe to run a diagnostic on the requested branch.
 
@@ -22,7 +22,7 @@ For diagnostics, append Linux arguments to the release command line with `--linu
 
 When the next boot will use the combined image and the Darwin payload is available on the dedicated ESP, run `tools/reboot-macos` as root in Ubuntu on the tablet. It reads the ring size from the live DT, writes once to `/dev/pmsg0` and requests a normal reboot. The subsequent boot defaults to Ubuntu again.
 
-On a Linux build host, run `python3 boot/select/check-request.py` to check ring phase, bit corruption and one-time consumption in the compiled C decoder.
+On a Linux build host, run `python3 boot/select/check-request.py` to check pmsg ring phase, bit corruption and one-time consumption, FDT framebuffer discovery, SPMI key debouncing, HiDPI UI rendering and AArch64 freestanding ELF constraints in the compiled selector.
 
 ## Package the slot A boot image
 

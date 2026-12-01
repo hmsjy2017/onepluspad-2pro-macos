@@ -54,7 +54,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | ✅ | Thermal protection | Reads hardware temperatures and throttles automatically when overheating |
 | 🟡 | Camera | Photos with front and rear cameras through the ErhaiCamera app (fixed focus); video recording is not yet supported and other apps cannot access the cameras |
 | ✅ | Flashlight | Run `piano-torch on` or `piano-torch off` in Terminal |
-| ✅ | Multi-boot | Coexists with Ubuntu and Android; Ubuntu starts by default, and its menu restarts into macOS |
+| ✅ | Multi-boot | Coexists with Ubuntu and Android; an interactive boot menu selects Ubuntu or macOS with the physical keys (defaults to Ubuntu after 5 s, pending on-device verification), and Ubuntu's menu can also restart directly into macOS |
 | 🟡 | Bluetooth | Scans for nearby devices; pairing keyboards, mice and headphones is not yet supported |
 | 🟡 | Video playback | Hardware decoding is off by default; the CPU decodes in software, which plays normally at higher power consumption |
 | ❌ | External displays | Video output is not yet supported |
@@ -62,7 +62,7 @@ Demos and development updates are published on Xiaohongshu (RED) as [yzddmr6](ht
 | ❌ | Apple Account, iCloud, App Store, online system updates, FileVault | They depend on a Mac's security chip, which this device lacks |
 | ❌ | x86 apps | Only arm64 apps are supported |
 
-**Roadmap**: choosing the system at boot; stock 67 W fast charging and deep standby; external displays, Bluetooth pairing and stylus charging.
+**Roadmap**: stock 67 W fast charging and deep standby; external displays, Bluetooth pairing and stylus charging.
 
 ## Install
 

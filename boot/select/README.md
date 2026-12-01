@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: BSD-2-Clause-Patent -->
-# Ubuntu 和 macOS 的一次性选择
+# Ubuntu 和 macOS 的开机与一次性选择
 
 [English](README.en.md)
 
-合体镜像默认启动带 RPMh 电压交接修复的 Ubuntu 内核及发行版原始 initramfs。若现有 pmsg 环中有有效的一次性 macOS 请求，选择器先清除并读回请求区域，再进入内嵌的 Erhai BootShim 和板级 UEFI。无效记录、冲突记录或清除失败都走 Ubuntu。
+合体镜像默认启动带 RPMh 电压交接修复的 Ubuntu 内核及发行版原始 initramfs。若现有 pmsg 环中有有效的一次性 macOS 请求，选择器先清除并读回请求区域，零延时直接进入内嵌的 Erhai BootShim 和板级 UEFI；否则在继承的 ABL 启动帧缓冲上显示 5 秒交互式启动菜单（默认选中 Ubuntu，按音量加/减键切换 Ubuntu 与 macOS，按电源键立即确认，倒计时结束自动进入所选系统；关机充电、Recovery 与安装器启动模式自动跳过菜单）。无效 pmsg 记录、冲突记录或清除失败均不会误入一次性请求分支。
 
 在项目根目录打包，输入目录沿用项目构建入口的固定下载缓存。工具从锁定的 Erhai 内核 deb 读取设备树、initramfs 和内核配置，并自动从固定源码构建匹配的 Linux Image。macOS 输入应为小型 ESP 加载器 v2 镜像；使用只读 UFS 探针作输入时，请求分支执行探针。
 
@@ -22,7 +22,7 @@ Linux 构建缓存默认放在输出镜像旁的 `linux/`。可用 `--linux-outp
 
 下一次启动已安排走合体镜像、并已在专用 ESP 上准备好 Darwin 载荷时，在这台平板的 Ubuntu 里以 root 运行 `tools/reboot-macos`。它读取 live DT 的环尺寸，对 `/dev/pmsg0` 做一次写入并发起普通重启。复位后的下一次启动仍默认进入 Ubuntu。
 
-在 Linux 构建主机可运行 `python3 boot/select/check-request.py` 检查实际 C 解码器的环相位、位翻转和一次性消费行为。
+在 Linux 构建主机可运行 `python3 boot/select/check-request.py` 检查实际 C 选择器的 pmsg 环相位与位翻转消费、FDT 帧缓冲发现、SPMI 按键去抖、菜单渲染及 AArch64 独立二进制约束。
 
 ## 封装 A 槽 boot 镜像
 

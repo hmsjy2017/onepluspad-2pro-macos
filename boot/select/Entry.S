@@ -14,7 +14,8 @@ _start:
     msr daifset, #15
     adr x9, __stack_end
     mov sp, x9
-    bl selector_consume
+    mov x0, x22
+    bl selector_entry
     cbnz w0, .Lmac
     adr x19, _start
     ldr x9, =SELECTOR_OFFSET
@@ -40,10 +41,42 @@ _start:
     .word LINUX_CODE1
 .size _start, .-_start
 
-/* Clean and invalidate the range before verifying the consumed request from memory. */
+/* Require EL1 with MMU disabled before touching physical MMIO or framebuffer RAM. */
+.global selector_cpu_ok
+.type selector_cpu_ok,%function
+selector_cpu_ok:
+    mrs x9, CurrentEL
+    lsr x9, x9, #2
+    cmp x9, #1
+    b.ne 1f
+    mrs x10, sctlr_el1
+    tst x10, #1
+    cset w0, eq
+    ret
+1:  mov w0, #0
+    ret
+.size selector_cpu_ok, .-selector_cpu_ok
+
+.global selector_counter
+.type selector_counter,%function
+selector_counter:
+    isb
+    mrs x0, cntvct_el0
+    ret
+.size selector_counter, .-selector_counter
+
+.global selector_frequency
+.type selector_frequency,%function
+selector_frequency:
+    mrs x0, cntfrq_el0
+    ret
+.size selector_frequency, .-selector_frequency
+
+/* Clean and invalidate the range before verifying consumed pmsg or scanning out pixels. */
 .global selector_flush
 .type selector_flush,%function
 selector_flush:
+    cbz x1, 2f
     mrs x9, ctr_el0
     ubfx x10, x9, #16, #4
     mov x11, #4
@@ -56,6 +89,6 @@ selector_flush:
     cmp x10, x12
     b.lo 1b
     dsb sy
-    ret
+2:  ret
 .size selector_flush, .-selector_flush
 .section .note.GNU-stack,"",%progbits

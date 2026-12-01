@@ -102,21 +102,62 @@ def macos_shim(path):
     return kernel
 
 
+def selector_defines(board_doc, gop_doc, offset, code1):
+    config = board_doc['boot']['selector']
+    inp = board_doc['input']
+    gop_u32 = gop_doc['arm-io']['gop-display']['u32']
+    gop_u64 = gop_doc['arm-io']['gop-display']['u64']
+    return [
+        '-DSELECTOR_FREESTANDING=1',
+        f'-DPMSG_BASE={config["pmsg_base"]:#x}ULL',
+        f'-DPMSG_SIZE={config["pmsg_size"]}u',
+        f'-DKERNEL_LOAD={config["kernel_load"]:#x}ULL',
+        f'-DINITRD_TOP={config["initrd_top"]:#x}ULL',
+        f'-DDTB_WINDOW={config["dtb_window"]:#x}u',
+        f'-DBOARD_COMPATIBLE="{config["board_compatible"]}"',
+        f'-DTIMEOUT_SECONDS={config["timeout_seconds"]}u',
+        f'-DSPMI_CORE_BASE={config["spmi_core"]:#x}ULL',
+        f'-DSPMI_CONFIG_BASE={config["spmi_config"]:#x}ULL',
+        f'-DSPMI_OBSERVER_BASE={config["spmi_observer"]:#x}ULL',
+        f'-DPON_PPID={inp["pon_ppid"]:#x}u',
+        f'-DPON_POWER_BIT={inp["pon_power_bit"]:#x}u',
+        f'-DPON_VOL_UP_BIT={inp["pon_vol_up_bit"]:#x}u',
+        f'-DPON_VOL_DOWN_BIT={inp["pon_vol_down_bit"]:#x}u',
+        f'-DGPIO_PPID={inp["gpio_ppid"]:#x}u',
+        f'-DGPIO_VOL_DOWN_BIT={inp["gpio_vol_down_bit"]:#x}u',
+        f'-DGPIO_VOL_UP_BIT={inp["gpio_vol_up_bit"]:#x}u',
+        f'-DPANEL_FB_BASE={gop_u64["framebuffer-base"]:#x}ULL',
+        f'-DPANEL_FB_SIZE={gop_u64["framebuffer-size"]:#x}ULL',
+        f'-DPANEL_WIDTH={gop_u32["framebuffer-width"]}u',
+        f'-DPANEL_HEIGHT={gop_u32["framebuffer-height"]}u',
+        f'-DPANEL_STRIDE={gop_u32["framebuffer-stride"]}u',
+        f'-DSELECTOR_OFFSET={offset}',
+        f'-DLINUX_CODE1={code1:#x}',
+    ]
+
+
+SELECTOR_SOURCES = ('Entry.S', 'Request.c', 'Fdt.c', 'Input.c', 'Ui.c', 'Selector.c')
+
+
 def native_build():
     work = Path('/work')
     source = REPO / 'boot/select'
-    config = tomllib.loads((REPO / 'boards/erhai/board.toml').read_text())['boot']['selector']
+    board_doc = tomllib.loads((REPO / 'boards/erhai/board.toml').read_text())
+    gop_doc = tomllib.loads((REPO / 'boards/erhai/gop.toml').read_text())
     info = json.loads((work / 'layout.json').read_text())
-    defines = [f'-DPMSG_BASE={config["pmsg_base"]:#x}ULL', f'-DPMSG_SIZE={config["pmsg_size"]}',
-               f'-DSELECTOR_OFFSET={info["offset"]}', f'-DLINUX_CODE1={info["code1"]:#x}']
-    for name in ('Entry.S', 'Request.c'):
-        subprocess.run(['clang', '--target=aarch64-none-elf', '-O2', '-ffreestanding', '-fno-builtin',
-                        '-fno-stack-protector', '-fno-unwind-tables', '-fno-asynchronous-unwind-tables',
-                        '-mgeneral-regs-only', '-mstrict-align', '-Wall', '-Wextra', '-Werror', *defines,
-                        '-c', source / name, '-o', work / (name + '.o')], check=True)
+    defines = selector_defines(board_doc, gop_doc, info['offset'], info['code1'])
+    objects = []
+    for name in SELECTOR_SOURCES:
+        out_obj = work / (name + '.o')
+        subprocess.run(['clang', '--target=aarch64-none-elf', '-O2', '-fpie', '-fvisibility=hidden',
+                        '-fno-jump-tables', '-ffreestanding', '-fno-builtin', '-fno-stack-protector',
+                        '-fno-unwind-tables', '-fno-asynchronous-unwind-tables', '-mgeneral-regs-only',
+                        '-mstrict-align', '-Wall', '-Wextra', '-Werror', *defines,
+                        '-c', source / name, '-o', out_obj], check=True)
+        objects.append(out_obj)
     elf = work / 'selector.elf'
     subprocess.run(['ld.lld', '--no-undefined', '--defsym', f'SELECTOR_IMAGE_OFFSET={info["offset"]}',
-                    '-T', source / 'Selector.ld', work / 'Entry.S.o', work / 'Request.c.o', '-o', elf], check=True)
+                    '-T', source / 'Selector.ld', *objects, '-o', elf], check=True)
     subprocess.run(['llvm-objcopy', '-O', 'binary', elf, work / 'selector.bin'], check=True)
     lines = subprocess.check_output(['llvm-nm', '-n', elf], text=True)
     (work / 'symbols').write_text(lines)

@@ -46,7 +46,7 @@ Linux 主机
 | --- | --- | --- |
 | 临时启动 | 电脑执行 `fastboot boot` | 开发和测试，不写启动分区 |
 | 只装 macOS | `boot_a` 写入直启入口（`tools/boot-build-direct.py`） | 开机直接进 macOS，没有系统选择器 |
-| 双系统 | `boot_a` 写入共存入口（[共存入口](../boot/select/README.md)） | 默认进 Ubuntu，可以一次性请求进入 macOS |
+| 双系统 | `boot_a` 写入共存入口（[共存入口](../boot/select/README.md)） | 开机按键选择 Ubuntu 或 macOS（默认进 Ubuntu），也支持一次性请求直入 macOS |
 
 需要已解锁 Bootloader、专用 macOS 分区及本地构建的载荷；仅有小型启动镜像还不够。[构建说明](BUILD.md)包含完整依赖和系统卷入口，首次安装从[安装说明](INSTALL.md)开始。
 
@@ -62,7 +62,7 @@ fastboot -s DEVICE_SERIAL boot /path/to/macos-boot.img
 
 ### 共存入口
 
-按[共存安装说明](../boot/select/README.md)生成合体镜像、封装 AVB、保留原启动三件套并安装 Ubuntu 菜单。合体入口默认 Ubuntu，菜单“重启到 macOS”只请求一次，复位后的下一次启动恢复默认选择。
+按[共存安装说明](../boot/select/README.md)生成合体镜像、封装 AVB、保留原启动三件套并安装 Ubuntu 菜单。合体入口无一次性请求时在开机阶段显示 5 秒系统选择界面（音量键切换、电源键确认，超时默认进入 Ubuntu）；Ubuntu 菜单“重启到 macOS”则发起零延时一次性请求，复位后的下一次启动恢复默认选择。
 
 Ubuntu 与 Android 通过已有的 `erhai-switch` 切换时，需要同步更新其 Ubuntu 存档；工具会保留原版 boot，并保持 Android 存档和另外两份启动组件。共存内核在面板已通电时继承固件设置的电压，Ubuntu 可从 macOS 普通重启后直接进入登录界面。
 

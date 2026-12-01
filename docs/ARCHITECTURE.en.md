@@ -46,7 +46,7 @@ stock XBL / TZ / Gunyah → ABL (unlocked, unmodified)
 | --- | --- | --- |
 | Temporary boot | `fastboot boot` from a computer | Development and testing; no boot partition is written |
 | macOS only | Direct entry written to `boot_a` (`tools/boot-build-direct.py`) | Boots straight into macOS, no OS selector |
-| Dual boot | Coexistence entry written to `boot_a` ([coexistence entry](../boot/select/README.en.md)) | Ubuntu by default, macOS on a one-time request |
+| Dual boot | Coexistence entry written to `boot_a` ([coexistence entry](../boot/select/README.en.md)) | Interactive boot menu for Ubuntu or macOS (Ubuntu by default), plus immediate one-time macOS requests |
 
 An unlocked bootloader, dedicated macOS partitions and locally built payloads are required; the small boot image alone is insufficient. The [build guide](BUILD.en.md) covers dependencies and system volume construction; start with the [installation guide](INSTALL.en.md) for a first installation.
 
@@ -62,7 +62,7 @@ The default development configuration resets after five minutes, returning to th
 
 ### Coexistence entry
 
-Follow the [coexistence installation guide](../boot/select/README.en.md) to build the combined image, add AVB metadata, retain the original boot triplet and install the Ubuntu menu entry. The combined entry defaults to Ubuntu; “Restart to macOS” requests macOS once, and the next reset returns to the default selection.
+Follow the [coexistence installation guide](../boot/select/README.en.md) to build the combined image, add AVB metadata, retain the original boot triplet and install the Ubuntu menu entry. Without a pending one-time request, the combined entry displays a 5-second OS selector menu (Volume keys switch, Power confirms, timeout defaults to Ubuntu); “Restart to macOS” issues a zero-delay one-time request, and the next reset returns to the default selection.
 
 When using the existing `erhai-switch` to switch Ubuntu and Android, update its Ubuntu archive. The tool preserves the original boot image, the Android archive and the other two boot components. The coexistence kernel inherits the firmware voltage when the panel is already powered, allowing a normal reboot from macOS directly to the Ubuntu login screen.
 

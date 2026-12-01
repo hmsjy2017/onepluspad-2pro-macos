@@ -82,6 +82,12 @@ pmsg_size = 0x20000
 kernel_load = 0xa8000000
 initrd_top = 0xb7fff000
 dtb_window = 0x201000
+board_compatible = "oneplus,erhai"
+timeout_seconds = 5
+# Read-only SPMI v7 observer windows (Linux sm8750.dtsi spmi@c400000, qcom,ee = <0>).
+spmi_core = 0x0c400000
+spmi_config = 0x0c42d000
+spmi_observer = 0x0c440000
 
 # Linux sm8750-erhai.dts at 658c139dd9f3f51acd019545febb65f7a7956be2.
 [wifi]
